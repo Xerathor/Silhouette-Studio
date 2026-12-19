@@ -1,0 +1,198 @@
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface BoundingBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export type EdgeType = 'seam' | 'hem' | 'fold';
+
+export interface LineSegment {
+  kind: 'line';
+  p0: Point;
+  p1: Point;
+  edgeType: EdgeType;
+  label?: string;
+}
+
+export interface CubicBezierSegment {
+  kind: 'cubic';
+  p0: Point;
+  c1: Point;
+  c2: Point;
+  p3: Point;
+  edgeType: EdgeType;
+  label?: string;
+}
+
+export type Segment = LineSegment | CubicBezierSegment;
+
+export interface Contour {
+  segments: Segment[];
+  closed: boolean;
+}
+
+export interface Notch {
+  id: string;
+  seamPoint: Point;
+  cutPoint?: Point;
+  inwardNormal: Point;
+  lengthMm: number;
+  arcDistanceMm?: number;
+  label?: string;
+}
+
+export interface Grainline {
+  start: Point;
+  end: Point;
+  label: string;
+}
+
+export interface FoldLine {
+  start: Point;
+  end: Point;
+  inwardNormal: Point;
+  label: string;
+}
+
+export interface PieceLabel {
+  position: Point;
+  title: string;
+  size: string;
+  cutQuantity: string;
+  allowanceInfo: string;
+  generatedDate: string;
+}
+
+export type PatternPieceId = 'back' | 'front' | 'sleeve' | 'neckband' | string;
+
+export interface PatternPiece {
+  id: PatternPieceId;
+  name: string;
+  origin: Point;
+  seamContour: Contour;
+  cutContour: Contour;
+  notches: Notch[];
+  grainline: Grainline;
+  foldLine?: FoldLine;
+  label: PieceLabel;
+  boundingBox: BoundingBox;
+  cutBoundingBox: BoundingBox;
+}
+
+export interface TshirtMeasurements {
+  chest: number;          // Обхват груди (Ог)
+  waist: number;          // Обхват талии / живота в самом широком месте (От)
+  hip: number;            // Обхват бедер (Об)
+  neck: number;           // Обхват шеи (Ош)
+  shoulderWidth: number;  // Ширина плеч (от крайней точки левого до правого плеча)
+  shoulderSlope: number;  // Скос плеча по вертикали
+  garmentLength: number;  // Длина изделия от ВТП до низа
+  bicep: number;          // Обхват плеча (бицепса) в самой широкой части
+  sleeveLength: number;   // Длина короткого рукава от крайней точки плеча
+  armscyeDepth?: number;  // Опциональная ручная глубина проймы
+}
+
+export interface TshirtFitOptions {
+  chestEase: number;             // Прибавка к обхвату груди (на весь обхват)
+  bellyEase: number;             // Минимальная прибавка к талии/бедрам
+  bicepEase: number;             // Прибавка к обхвату бицепса
+  frontHemDrop: number;          // Баланс переда (удлинение по центру переда для XXXL)
+  neckWidthExtra: number;        // Расширение горловины от базовой
+  frontNeckDepth: number;        // Глубина выреза горловины переда от ВТП
+  backNeckDepth: number;         // Глубина выреза горловины спинки от ВТП
+  neckbandFinishedWidth: number; // Ширина бейки горловины в готовом виде
+  neckbandStretchFactor: number; // Коэффициент растяжения рибаны (например, 0.82)
+  sleeveCapEasePercent: number;  // Целевая посадка оката рукава в % (1%..3%)
+  seamAllowance: number;         // Основной припуск на шов (например, 10 мм)
+  hemAllowance: number;          // Припуск на подгибку низа изделия и рукава (например, 25 мм)
+}
+
+export interface PrintOptions {
+  paperWidthMm: number;          // 210 для A4
+  paperHeightMm: number;         // 297 для A4
+  marginMm: number;              // Непечатное поле принтера (по умолчанию 10 мм)
+  overlapMm: number;             // Полоса нахлеста для склейки (по умолчанию 0 или 10 мм)
+  includeSeamAllowance: boolean;
+  showA4Grid: boolean;
+}
+
+export interface PatternMetrics {
+  halfBodyWidthMm: number;
+  fullGarmentWidthMm: number;
+  armscyeDepthMm: number;
+  shoulderBackMm: number;
+  shoulderFrontMm: number;
+  sideBackMm: number;
+  sideFrontMm: number;
+  armscyeBackMm: number;
+  armscyeFrontMm: number;
+  armscyeTotalMm: number;
+  sleeveCapHeightMm: number;
+  sleeveCapLengthMm: number;
+  sleeveCapTargetMm: number;
+  sleeveCapEaseActualPercent: number;
+  neckBackMm: number;
+  neckFrontMm: number;
+  totalNeckMm: number;
+  neckbandLengthMm: number;
+  warnings: string[];
+}
+
+export interface TshirtPatternBundle {
+  pieces: PatternPiece[];
+  metrics: PatternMetrics;
+  measurements: TshirtMeasurements;
+  fit: TshirtFitOptions;
+}
+
+export interface PackedCanvas {
+  widthMm: number;
+  heightMm: number;
+  gapMm: number;
+  pieces: PatternPiece[];
+}
+
+export interface TileNeighbors {
+  top?: string;
+  right?: string;
+  bottom?: string;
+  left?: string;
+}
+
+export interface A4Tile {
+  id: string;
+  row: number;
+  col: number;
+  rowLabel: string;
+  colLabel: string;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+  isEmpty: boolean;
+  printPageNumber: number | null;
+  neighbors: TileNeighbors;
+}
+
+export interface TileGrid {
+  rows: number;
+  cols: number;
+  tileWidthMm: number;
+  tileHeightMm: number;
+  stepXMm: number;
+  stepYMm: number;
+  paperWidthMm: number;
+  paperHeightMm: number;
+  marginMm: number;
+  overlapMm: number;
+  allTiles: A4Tile[];
+  printableTiles: A4Tile[];
+}
