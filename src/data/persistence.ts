@@ -1,7 +1,7 @@
 import type { PrintOptions, TshirtFitOptions, TshirtMeasurements } from '../core/types';
 import { FIT_DEFAULT, PRINT_DEFAULT, XXXL_DEFAULT } from './presets';
 
-export const STORAGE_KEY = 'silhouette-studio-mvp-state-v1';
+export const STORAGE_KEY = 'silhouette-studio-mvp-state-v2';
 
 export type ActivePreset = 'xxxl' | 'my_size' | 'custom';
 

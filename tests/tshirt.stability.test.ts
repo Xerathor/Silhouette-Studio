@@ -14,6 +14,7 @@ import { generateTshirt } from '../src/core/patterns/tshirt/generateTshirt';
 import type { TshirtFitOptions, TshirtMeasurements } from '../src/core/types';
 import {
   FIT_DEFAULT,
+  MY_SIZE_FIT,
   MY_SIZE_PRESET,
   PRINT_DEFAULT,
   XXXL_DEFAULT,
@@ -49,9 +50,9 @@ const STABILITY_MATRIX: StabilityCase[] = [
     fit: FIT_DEFAULT,
   },
   {
-    name: '2. MY_SIZE_PRESET (Ог 1350 / От 1230 / Об 1500, пройма 292)',
+    name: '2. MY_SIZE_PRESET (Ог 1320 / От 1220 / Об 1500, плечи 471/45, пройма 270, баланс 35)',
     measurements: MY_SIZE_PRESET,
-    fit: FIT_DEFAULT,
+    fit: MY_SIZE_FIT,
   },
   {
     name: '3. All measurements +15%',

@@ -11,6 +11,7 @@ import type {
 } from './core/types';
 import {
   FIT_DEFAULT,
+  MY_SIZE_FIT,
   MY_SIZE_PRESET,
   PRINT_DEFAULT,
   XXXL_DEFAULT,
@@ -51,7 +52,7 @@ export default function App() {
     () => initialSaved?.measurements ?? { ...MY_SIZE_PRESET },
   );
   const [fit, setFit] = useState<TshirtFitOptions>(
-    () => initialSaved?.fit ?? { ...FIT_DEFAULT },
+    () => initialSaved?.fit ?? { ...MY_SIZE_FIT },
   );
   const [printOptions, setPrintOptions] = useState<PrintOptions>(
     () => initialSaved?.printOptions ?? { ...PRINT_DEFAULT },
@@ -121,9 +122,23 @@ export default function App() {
   };
 
   const handleSelectPreset = (preset: 'xxxl' | 'my_size') => {
-    setMeasurements(
-      preset === 'my_size' ? { ...MY_SIZE_PRESET } : { ...XXXL_DEFAULT },
-    );
+    if (preset === 'my_size') {
+      setMeasurements({ ...MY_SIZE_PRESET });
+      setFit((prev) => ({
+        ...prev,
+        chestEase: MY_SIZE_FIT.chestEase,
+        bellyEase: MY_SIZE_FIT.bellyEase,
+        frontHemDrop: MY_SIZE_FIT.frontHemDrop,
+      }));
+    } else {
+      setMeasurements({ ...XXXL_DEFAULT });
+      setFit((prev) => ({
+        ...prev,
+        chestEase: FIT_DEFAULT.chestEase,
+        bellyEase: FIT_DEFAULT.bellyEase,
+        frontHemDrop: FIT_DEFAULT.frontHemDrop,
+      }));
+    }
     setActivePreset(preset);
   };
 

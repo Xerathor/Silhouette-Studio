@@ -17,20 +17,22 @@ export const XXXL_DEFAULT: TshirtMeasurements = {
 };
 
 /**
- * Персональный пресет пользователя (введенные реальные мерки фигуры):
- * Ог 1350, От 1230, Об 1500, Ош 390, Плечи 510, Скос 44, Длина 780, Бицепс 500, Рукав 260, Пройма 292 мм.
+ * Персональный пресет пользователя (рассчитан из классических мерок портного ЦОТШЛ):
+ * СгIII=66 (Ог 1320), Ст=61 (От 1220), Сб=75 (Об 1500), Сш=20 (Ош 400),
+ * Шп=16 + ДтсII=44 + Впк=46 -> Ширина плеч 471, Скос плеча 45,
+ * Ди=80 (800), Оп=48 (480), Др=30 (300), Впрз=27 (Глубина проймы 270 мм).
  */
 export const MY_SIZE_PRESET: TshirtMeasurements = {
-  chest: 1350,
-  waist: 1230,
+  chest: 1320,
+  waist: 1220,
   hip: 1500,
-  neck: 390,
-  shoulderWidth: 510,
-  shoulderSlope: 44,
-  garmentLength: 780,
-  bicep: 500,
-  sleeveLength: 260,
-  armscyeDepth: 292,
+  neck: 400,
+  shoulderWidth: 471,
+  shoulderSlope: 45,
+  garmentLength: 800,
+  bicep: 480,
+  sleeveLength: 300,
+  armscyeDepth: 270,
 };
 
 export const FIT_DEFAULT: TshirtFitOptions = {
@@ -46,6 +48,17 @@ export const FIT_DEFAULT: TshirtFitOptions = {
   sleeveCapEasePercent: 1.5,
   seamAllowance: 10,
   hemAllowance: 25,
+};
+
+/**
+ * Персональные настройки посадки к MY_SIZE_PRESET:
+ * Пг = 5.0 см (+100 мм на обхват), баланс переда из (ДтпII=53 − ДтсII=44) -> 35 мм.
+ */
+export const MY_SIZE_FIT: TshirtFitOptions = {
+  ...FIT_DEFAULT,
+  chestEase: 100,
+  bellyEase: 100,
+  frontHemDrop: 35,
 };
 
 export const PRINT_DEFAULT: PrintOptions = {
