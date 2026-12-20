@@ -49,7 +49,7 @@ const STABILITY_MATRIX: StabilityCase[] = [
     fit: FIT_DEFAULT,
   },
   {
-    name: '2. MY_SIZE_PRESET (69 cm flat chest)',
+    name: '2. MY_SIZE_PRESET (Ог 1350 / От 1230 / Об 1500, пройма 292)',
     measurements: MY_SIZE_PRESET,
     fit: FIT_DEFAULT,
   },

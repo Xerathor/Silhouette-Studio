@@ -15,42 +15,19 @@ import {
   PRINT_DEFAULT,
   XXXL_DEFAULT,
 } from './data/presets';
-
-const STORAGE_KEY = 'silhouette-studio-mvp-state-v1';
-
-interface PersistedAppState {
-  measurements: TshirtMeasurements;
-  fit: TshirtFitOptions;
-  printOptions: PrintOptions;
-  activePreset: 'xxxl' | 'my_size' | 'custom';
-}
+import {
+  parsePersistedState,
+  STORAGE_KEY,
+  type PersistedAppState,
+} from './data/persistence';
 
 function loadPersistedState(): PersistedAppState | null {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
-    if (
-      parsed &&
-      parsed.measurements &&
-      typeof parsed.measurements.chest === 'number' &&
-      parsed.fit &&
-      typeof parsed.fit.chestEase === 'number' &&
-      parsed.printOptions &&
-      typeof parsed.printOptions.marginMm === 'number'
-    ) {
-      return {
-        measurements: { ...MY_SIZE_PRESET, ...parsed.measurements },
-        fit: { ...FIT_DEFAULT, ...parsed.fit },
-        printOptions: { ...PRINT_DEFAULT, ...parsed.printOptions },
-        activePreset: parsed.activePreset ?? 'custom',
-      };
-    }
+    return parsePersistedState(window.localStorage.getItem(STORAGE_KEY));
   } catch {
-    // Игнорируем некорректный кэш
+    return null;
   }
-  return null;
 }
 
 function triggerPdfDownload(pdfBytes: Uint8Array, fileName: string): void {

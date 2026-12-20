@@ -275,6 +275,15 @@ export function Sidebar({
               Мой размер (135/123/150)
             </button>
           </div>
+          {/* Кнопка открытия иллюстрированного справочника для портного школы 90-х */}
+          <a
+            href="/help-manual/index.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+          >
+            <span>📖 Справка портного (мерки 90-х: Сг, Шс, Дтс, Впк)</span>
+          </a>
         </div>
       </div>
 

@@ -78,7 +78,7 @@ export function generateTshirt(
     sleeveResult.capEaseActualPercent > 4.0
   ) {
     warnings.push(
-      `Фактическая посадка оката (${sleeveResult.capEaseActualPercent.toFixed(2)}%) вышла за рекомендуемый диапазон 0%..4%.`,
+      `Фактическая посадка оката (${sleeveResult.capEaseActualPercent.toFixed(2)}%) вышла за рекомендуемый диапазон 0%..4%: рукав не может сесть в пройму такой длины. Проверьте сочетание мерок — обычно помогает увеличить ширину плеч или прибавку к бицепсу, либо уменьшить ручную глубину проймы.`,
     );
   }
 
