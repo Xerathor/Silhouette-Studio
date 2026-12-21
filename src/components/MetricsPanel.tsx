@@ -26,6 +26,7 @@ export function MetricsPanel({
   const chestHalfCm = metrics.chestGarmentWidthMm / 20;
   const hemHalfCm = metrics.hemGarmentWidthMm / 20;
   const hasFlare = Math.abs(chestHalfCm - hemHalfCm) >= 0.2;
+  const isNeckTight = metrics.totalNeckMm < 520;
 
   return (
     <section className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 text-xs">
@@ -105,10 +106,19 @@ export function MetricsPanel({
               )}
             </div>
           </div>
-          <div className="rounded bg-white px-2.5 py-1.5 shadow-2xs">
-            <div className="text-[11px] text-slate-500">Горловина → Бейка</div>
+          <div
+            className={`rounded px-2.5 py-1.5 shadow-2xs ${
+              isNeckTight
+                ? 'border border-amber-300 bg-amber-50'
+                : 'bg-white'
+            }`}
+          >
+            <div className="text-[11px] text-slate-500">Шов горловины → бейка</div>
             <div className="font-mono font-semibold text-slate-900">
-              {metrics.totalNeckMm.toFixed(0)} → {metrics.neckbandLengthMm.toFixed(0)} мм
+              {metrics.totalNeckMm.toFixed(0)} → {metrics.neckbandLengthMm.toFixed(0)} мм{' '}
+              <span className="text-[10.5px] font-normal text-slate-500">
+                ({(metrics.totalNeckMm / 20).toFixed(1)} см вдвое)
+              </span>
             </div>
           </div>
         </div>

@@ -36,7 +36,7 @@ export interface DraftBackResult {
  * Строит деталь 1: Спинка (половина со сгибом по оси X = 0), Раздел 4.2 ТЗ + Этап 5.
  */
 export function draftBack(
-  _measurements: TshirtMeasurements,
+  measurements: TshirtMeasurements,
   fit: TshirtFitOptions,
   shared: BodySharedParams,
   options: { sizeLabel?: string; generatedDate?: string } = {},
@@ -88,9 +88,27 @@ export function draftBack(
 
   const maxSafeL1 = (0.82 * deltaY) / Math.max(0.25, shared.shoulderDownPerp.y);
   const armL1 = Math.min(0.52 * deltaY, maxSafeL1);
-  const armL2 = clamp(0.62 * deltaX + 26, 28, shared.armSide.x - 35);
+  let armL2 = clamp(0.62 * deltaX + 26, 28, shared.armSide.x - 35);
 
   const armC1: Point = addPoints(sp, scalePoint(shared.shoulderDownPerp, armL1));
+
+  // Прямой учет мерки Шс (1/2 ширины спины ЦОТШЛ), если она явно задана портным:
+  // подбираем длину нижнего рычага armL2 вдоль касательной 90°, чтобы в средней трети (t=0.5)
+  // ширина спинки проходила через целевую координату (Шс + 1/4 прибавки к груди).
+  if (measurements.backHalfWidth !== undefined && measurements.backHalfWidth > 0) {
+    const targetMidX = clamp(
+      measurements.backHalfWidth + fit.chestEase * 0.12,
+      hps.x + 45,
+      shared.armSide.x - 8,
+    );
+    // Из формулы кубической кривой Безье при t = 0.5:
+    // B_x(0.5) = 0.125*sp.x + 0.375*armC1.x + 0.375*(armSide.x - armL2*tx) + 0.125*armSide.x
+    const tx = Math.max(0.2, shared.armscyeEndTangent.x);
+    const baseMidX = 0.125 * sp.x + 0.375 * armC1.x + 0.5 * shared.armSide.x;
+    const solvedL2 = (baseMidX - targetMidX) / (0.375 * tx);
+    armL2 = clamp(solvedL2, 20, shared.armSide.x - 30);
+  }
+
   const armC2: Point = subPoints(
     shared.armSide,
     scalePoint(shared.armscyeEndTangent, armL2),

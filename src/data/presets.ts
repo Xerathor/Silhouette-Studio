@@ -114,13 +114,21 @@ export const FIT_DEFAULT: TshirtFitOptions = {
 
 /**
  * Персональные настройки посадки к MY_SIZE_PRESET:
- * А-силуэт (71 см п/о по груди -> 80 см п/о по бедрам), Пг = 5.0 см (+100 мм), баланс переда 35 мм.
+ * - А-силуэт (71 см п/о по груди -> 80 см п/о по бедрам), Пг = 5.0 см (+100 мм), баланс переда 35 мм;
+ * - Вырез горловины откалиброван по двум контрольным замерам готовой футболки:
+ *   1) готовая глубина выреза спереди = ровно 6.0 см (75 мм по шву - 15 мм готовая бейка);
+ *   2) периметр шва горловины = ~575 мм (в сложенном вдвое виде при вытягивании в линию ~28.8-29.0 см).
  */
 export const MY_SIZE_FIT: TshirtFitOptions = {
   ...FIT_DEFAULT,
   chestEase: 100,
   bellyEase: 100,
   frontHemDrop: 35,
+  neckWidthExtra: 57.5,
+  frontNeckDepth: 75,
+  backNeckDepth: 30,
+  neckbandFinishedWidth: 15,
+  neckbandStretchFactor: 0.85,
   silhouetteMode: 'a_line',
   shoulderShiftForward: 0,
 };

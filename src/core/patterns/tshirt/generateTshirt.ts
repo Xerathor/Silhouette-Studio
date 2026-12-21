@@ -82,6 +82,14 @@ export function generateTshirt(
     );
   }
 
+  // Контроль проходимости головы для цельнокроеной трикотажной футболки без застёжки
+  const minComfortNeckSeamMm = Math.max(520, measurements.neck + 80);
+  if (neckbandResult.totalNeckMm < minComfortNeckSeamMm) {
+    warnings.push(
+      `Периметр шва горловины (${neckbandResult.totalNeckMm.toFixed(0)} мм) меньше комфортного минимума ${minComfortNeckSeamMm.toFixed(0)} мм (520 мм / Ош + 80 мм): вырез строится «под горло» и может быть слишком тесным для надевания через голову без застёжки. Увеличьте «Расширение горловины» или «Углубление переда».`,
+    );
+  }
+
   const metrics: PatternMetrics = {
     halfBodyWidthMm: shared.halfBodyWidthMm,
     fullGarmentWidthMm: shared.fullGarmentWidthMm,

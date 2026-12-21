@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   FabricPresetId,
+  MeasurementInputMode,
   PatternMetrics,
   PrintOptions,
   SilhouetteMode,
@@ -9,7 +10,14 @@ import type {
   TshirtMeasurements,
 } from '../core/types';
 import { clamp } from '../core/geometry/math';
+import { solveNeckForTargetFoldedCm } from '../core/patterns/tshirt/neckSolver';
+import {
+  measurementsMmToTsotshlCm,
+  type TsotshlMeasurementsCm,
+  tsotshlCmToMeasurementsMm,
+} from '../core/patterns/tshirt/tsotshl';
 import { FABRIC_PRESETS } from '../data/presets';
+import type { SavedPatternProfile } from '../data/profiles';
 import { MetricsPanel } from './MetricsPanel';
 
 export interface ViewportLayers {
@@ -37,6 +45,12 @@ export interface SidebarProps {
   onResetToDefault: () => void;
   onCopyShareLink: () => void;
   shareCopied: boolean;
+  profiles: SavedPatternProfile[];
+  onSaveProfile: (name: string) => void;
+  onLoadProfile: (profile: SavedPatternProfile) => void;
+  onDeleteProfile: (id: string) => void;
+  onExportProfilesJson: () => void;
+  onImportProfilesJson: (rawJson: string) => void;
   onDownloadPatternPdf: () => void;
   onDownloadCalibrationPdf: () => void;
 }
@@ -190,9 +204,59 @@ export function Sidebar({
   onResetToDefault,
   onCopyShareLink,
   shareCopied,
+  profiles,
+  onSaveProfile,
+  onLoadProfile,
+  onDeleteProfile,
+  onExportProfilesJson,
+  onImportProfilesJson,
   onDownloadPatternPdf,
   onDownloadCalibrationPdf,
 }: SidebarProps) {
+  // По умолчанию всегда включен стандартный режим ввода мерок в мм
+  const [inputMode, setInputMode] = useState<MeasurementInputMode>('standard_mm');
+  const [tsotshlCm, setTsotshlCm] = useState<TsotshlMeasurementsCm>(() =>
+    measurementsMmToTsotshlCm(measurements, fit),
+  );
+  const [exactShoulderArc, setExactShoulderArc] = useState(true);
+  const [recommendedDropMm, setRecommendedDropMm] = useState<number>(fit.frontHemDrop);
+
+  // Профили клиентов
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [profileNameDraft, setProfileNameDraft] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Синхронизируем ЦОТШЛ-поля при внешнем переключении пресета или загрузке профиля
+  useEffect(() => {
+    setTsotshlCm((prev) =>
+      measurementsMmToTsotshlCm(measurements, fit, { dts2: prev.dts2 }),
+    );
+  }, [measurements, fit.frontHemDrop]);
+
+  const handleSwitchInputMode = (nextMode: MeasurementInputMode) => {
+    if (nextMode === 'tsotshl_cm') {
+      const converted = measurementsMmToTsotshlCm(measurements, fit, {
+        dts2: tsotshlCm.dts2,
+      });
+      setTsotshlCm(converted);
+      const check = tsotshlCmToMeasurementsMm(converted);
+      setExactShoulderArc(check.exactShoulderArc);
+      setRecommendedDropMm(check.recommendedFrontHemDropMm);
+    }
+    setInputMode(nextMode);
+  };
+
+  const updateTsotshlField = <K extends keyof TsotshlMeasurementsCm>(
+    key: K,
+    val: TsotshlMeasurementsCm[K],
+  ) => {
+    const nextCm: TsotshlMeasurementsCm = { ...tsotshlCm, [key]: val };
+    setTsotshlCm(nextCm);
+    const converted = tsotshlCmToMeasurementsMm(nextCm);
+    setExactShoulderArc(converted.exactShoulderArc);
+    setRecommendedDropMm(converted.recommendedFrontHemDropMm);
+    onChangeMeasurements(converted.measurements);
+  };
   const updateMeasurement = <K extends keyof TshirtMeasurements>(
     key: K,
     val: TshirtMeasurements[K],
@@ -238,6 +302,41 @@ export function Sidebar({
   const currentSilhouette: SilhouetteMode = fit.silhouetteMode ?? 'straight';
   const hasManualArmscye = measurements.armscyeDepth !== undefined;
   const baseUrl = import.meta.env.BASE_URL || '/';
+  const currentFoldedSeamCm = Number((metrics.totalNeckMm / 20).toFixed(1));
+  const [targetNeckCmInput, setTargetNeckCmInput] = useState<string>(
+    String(currentFoldedSeamCm),
+  );
+
+  const seamHalfWidthEstMm = Math.min(
+    measurements.shoulderWidth / 2 - 35,
+    measurements.neck / 6 + fit.neckWidthExtra,
+  );
+  const finishedNeckWidthCm = Math.max(
+    0,
+    (2 * (seamHalfWidthEstMm - fit.neckbandFinishedWidth)) / 10,
+  );
+  const finishedFrontDepthCm = Math.max(
+    0,
+    (fit.frontNeckDepth - fit.neckbandFinishedWidth) / 10,
+  );
+  const minComfortNeckMm = Math.max(520, measurements.neck + 80);
+  const isNeckTooTight = metrics.totalNeckMm < minComfortNeckMm;
+
+  useEffect(() => {
+    setTargetNeckCmInput(String(currentFoldedSeamCm));
+  }, [currentFoldedSeamCm]);
+
+  const handleApplyTargetNeckCm = () => {
+    const parsed = Number(targetNeckCmInput.replace(',', '.'));
+    if (!Number.isFinite(parsed)) return;
+    const solved = solveNeckForTargetFoldedCm(measurements, fit, parsed);
+    onChangeFit({
+      ...fit,
+      neckWidthExtra: solved.neckWidthExtra,
+      frontNeckDepth: solved.frontNeckDepth,
+      backNeckDepth: solved.backNeckDepth,
+    });
+  };
 
   return (
     <aside className="flex h-full w-[372px] shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -260,7 +359,7 @@ export function Sidebar({
             </div>
           </div>
           <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
-            v1.1
+            v1.2
           </span>
         </div>
 
@@ -319,25 +418,138 @@ export function Sidebar({
               Мой размер (132/122/150)
             </button>
           </div>
-          {/* Справка портного и шеринг ссылкой */}
-          <div className="grid grid-cols-[1fr_auto] gap-1.5">
+          {/* Справка портного, профили JSON и шеринг ссылкой */}
+          <div className="grid grid-cols-3 gap-1.5">
             <a
               href={`${baseUrl}help-manual/index.html`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11.5px] font-semibold text-amber-900 transition hover:bg-amber-100"
+              className="flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
             >
-              <span>📖 Справка (мерки 90-х)</span>
+              <span>📖 Справка</span>
             </a>
+            <button
+              type="button"
+              onClick={() => setProfilesOpen((prev) => !prev)}
+              className={`cursor-pointer rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${
+                profilesOpen
+                  ? 'border-blue-600 bg-blue-50 text-blue-800'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              📁 Профили ({profiles.length})
+            </button>
             <button
               type="button"
               onClick={onCopyShareLink}
               title="Скопировать ссылку с текущими мерками и настройками"
-              className="cursor-pointer rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-slate-700 transition hover:bg-slate-50"
+              className="cursor-pointer rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
             >
               {shareCopied ? '✓ Ссылка!' : '🔗 Ссылка'}
             </button>
           </div>
+
+          {/* Выдвижная панель управления карточками профилей и экспортом/импортом JSON */}
+          {profilesOpen && (
+            <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-xs">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={profileNameDraft}
+                  onChange={(e) => setProfileNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && profileNameDraft.trim()) {
+                      onSaveProfile(profileNameDraft);
+                      setProfileNameDraft('');
+                    }
+                  }}
+                  placeholder="Имя (напр. Жена — кулирка)"
+                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs focus:border-blue-600 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveProfile(profileNameDraft || 'Мой профиль');
+                    setProfileNameDraft('');
+                  }}
+                  className="shrink-0 cursor-pointer rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                >
+                  Сохранить
+                </button>
+              </div>
+
+              {profiles.length > 0 ? (
+                <div className="max-h-32 space-y-1 overflow-y-auto">
+                  {profiles.map((prof) => (
+                    <div
+                      key={prof.id}
+                      className="flex items-center justify-between gap-1 rounded border border-slate-200 bg-white px-2 py-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onLoadProfile(prof)}
+                        className="min-w-0 flex-1 cursor-pointer truncate text-left font-medium text-slate-800 hover:text-blue-700"
+                        title={`Загрузить профиль «${prof.name}» (${prof.updatedAt})`}
+                      >
+                        {prof.name}
+                      </button>
+                      <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                        {Math.round(prof.measurements.chest / 10)}/
+                        {Math.round(prof.measurements.hip / 10)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteProfile(prof.id)}
+                        title="Удалить профиль"
+                        className="ml-1 cursor-pointer px-1 font-bold text-slate-400 hover:text-rose-600"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-500">
+                  Сохранённых карточек пока нет — введите имя выше или загрузите `.json`.
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5 border-t border-slate-200 pt-1.5">
+                <button
+                  type="button"
+                  onClick={onExportProfilesJson}
+                  className="cursor-pointer rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  ⬇ Скачать .json
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="cursor-pointer rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  ⬆ Загрузить .json
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        onImportProfilesJson(reader.result);
+                      }
+                    };
+                    reader.readAsText(file);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -407,124 +619,452 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* 1. Секция: Мерки (XXXL) */}
+        {/* Блок моделирования горловины (3 ползунка + контроль периметра шва и готовой глубины) */}
         <CollapsibleSection
-          title="Мерки фигуры (XXXL)"
-          subtitle="Все линейные размеры в миллиметрах"
+          title="Моделирование горловины"
+          subtitle={`Шов ${metrics.totalNeckMm.toFixed(0)} мм (${currentFoldedSeamCm.toFixed(1)} см вдвое) • спереди ${finishedFrontDepthCm.toFixed(1)} см`}
           defaultOpen={true}
         >
+          <div
+            className={`rounded-md border p-2 text-[11px] ${
+              isNeckTooTight
+                ? 'border-amber-300 bg-amber-50 text-amber-950'
+                : 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+            }`}
+          >
+            <div className="flex items-center justify-between font-semibold">
+              <span>Периметр шва горловины:</span>
+              <span className="font-mono">
+                {metrics.totalNeckMm.toFixed(0)} мм ({currentFoldedSeamCm.toFixed(1)} см вдвое)
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center justify-between text-[10.5px] opacity-90">
+              <span>Готовое окно (с бейкой {fit.neckbandFinishedWidth} мм):</span>
+              <span className="font-mono font-medium">
+                шир. {finishedNeckWidthCm.toFixed(1)} см × глуб. {finishedFrontDepthCm.toFixed(1)} см
+              </span>
+            </div>
+          </div>
+
           <NumericField
-            label="Обхват груди (Ог)"
-            value={measurements.chest}
-            min={840}
-            max={1700}
-            step={5}
-            showCmHint
-            onChange={(v) => updateMeasurement('chest', v)}
-          />
-          <NumericField
-            label="Обхват талии / живота (От)"
-            value={measurements.waist}
-            min={700}
-            max={1750}
-            step={5}
-            showCmHint
-            onChange={(v) => updateMeasurement('waist', v)}
-          />
-          <NumericField
-            label="Обхват бедер (Об)"
-            value={measurements.hip}
-            min={840}
-            max={1750}
-            step={5}
-            showCmHint
-            onChange={(v) => updateMeasurement('hip', v)}
-          />
-          <NumericField
-            label="Обхват шеи (Ош)"
-            value={measurements.neck}
-            min={320}
-            max={600}
-            step={2}
-            showCmHint
-            onChange={(v) => updateMeasurement('neck', v)}
-          />
-          <NumericField
-            label="Ширина плеч"
-            value={measurements.shoulderWidth}
-            min={360}
-            max={680}
-            step={2}
-            showCmHint
-            onChange={(v) => updateMeasurement('shoulderWidth', v)}
-          />
-          <NumericField
-            label="Скос плеча"
-            value={measurements.shoulderSlope}
-            min={15}
+            label="Расширение горловины"
+            value={fit.neckWidthExtra}
+            min={0}
             max={85}
+            step={0.5}
+            withSlider
+            onChange={(v) => updateFit('neckWidthExtra', v)}
+          />
+          <NumericField
+            label={`Углубление переда (гот. ${finishedFrontDepthCm.toFixed(1)} см)`}
+            value={fit.frontNeckDepth}
+            min={45}
+            max={200}
             step={1}
-            onChange={(v) => updateMeasurement('shoulderSlope', v)}
+            withSlider
+            onChange={(v) => updateFit('frontNeckDepth', v)}
           />
           <NumericField
-            label="Длина изделия от ВТП"
-            value={measurements.garmentLength}
-            min={500}
-            max={1050}
-            step={5}
-            showCmHint
-            onChange={(v) => updateMeasurement('garmentLength', v)}
-          />
-          <NumericField
-            label="Обхват бицепса"
-            value={measurements.bicep}
-            min={260}
-            max={600}
-            step={2}
-            showCmHint
-            onChange={(v) => updateMeasurement('bicep', v)}
-          />
-          <NumericField
-            label="Длина короткого рукава"
-            value={measurements.sleeveLength}
-            min={150}
-            max={450}
-            step={5}
-            showCmHint
-            onChange={(v) => updateMeasurement('sleeveLength', v)}
+            label="Ширина бейки (готовая)"
+            value={fit.neckbandFinishedWidth}
+            min={10}
+            max={40}
+            step={1}
+            withSlider
+            onChange={(v) => updateFit('neckbandFinishedWidth', v)}
           />
 
-          <div className="rounded border border-slate-200 bg-slate-50 p-2">
-            <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
-              <span>Ручная глубина проймы</span>
-              <input
-                type="checkbox"
-                checked={hasManualArmscye}
-                onChange={(e) =>
-                  updateMeasurement(
-                    'armscyeDepth',
-                    e.target.checked ? Math.round(metrics.armscyeDepthMm) : undefined,
-                  )
-                }
-              />
-            </label>
-            {hasManualArmscye ? (
-              <div className="mt-2">
-                <NumericField
-                  label="Глубина проймы"
-                  value={measurements.armscyeDepth ?? 270}
-                  min={180}
-                  max={340}
-                  step={2}
-                  onChange={(v) => updateMeasurement('armscyeDepth', v)}
-                />
-              </div>
-            ) : (
-              <div className="mt-1 text-[11px] text-slate-500">
-                Авто по бицепсу: {metrics.armscyeDepthMm.toFixed(1)} мм (безопасный clamp 220..290)
-              </div>
-            )}
+          <div className="flex items-center gap-1.5 rounded border border-blue-200 bg-blue-50/70 px-2 py-1.5">
+            <span className="text-[11px] font-medium text-blue-950">
+              Подгон шва вдвое:
+            </span>
+            <input
+              type="number"
+              step="0.5"
+              min="22"
+              max="40"
+              value={targetNeckCmInput}
+              onChange={(e) => setTargetNeckCmInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleApplyTargetNeckCm();
+              }}
+              className="w-16 rounded border border-blue-300 bg-white px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+            />
+            <span className="text-[11px] text-blue-900">см</span>
+            <button
+              type="button"
+              onClick={handleApplyTargetNeckCm}
+              className="ml-auto cursor-pointer rounded bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-blue-700"
+            >
+              Подогнать
+            </button>
           </div>
+        </CollapsibleSection>
+
+        {/* 1. Секция: Мерки (с переключателем Стандартный мм <-> Школа 90-х см) */}
+        <CollapsibleSection
+          title="Мерки фигуры (XXXL)"
+          subtitle={
+            inputMode === 'standard_mm'
+              ? 'Стандартный САПР-режим (полные обхваты в мм)'
+              : 'Классическая школа 90-х ЦОТШЛ (полуобхваты в см)'
+          }
+          defaultOpen={true}
+        >
+          {/* Переключатель режима ввода мерок */}
+          <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => handleSwitchInputMode('standard_mm')}
+              className={`cursor-pointer rounded px-2 py-1.5 text-[11.5px] font-semibold transition ${
+                inputMode === 'standard_mm'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Стандартный (мм)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchInputMode('tsotshl_cm')}
+              className={`cursor-pointer rounded px-2 py-1.5 text-[11.5px] font-semibold transition ${
+                inputMode === 'tsotshl_cm'
+                  ? 'bg-amber-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Школа 90-х (см)
+            </button>
+          </div>
+
+          {inputMode === 'standard_mm' ? (
+            <>
+              <NumericField
+                label="Обхват груди (Ог)"
+                value={measurements.chest}
+                min={840}
+                max={1700}
+                step={5}
+                showCmHint
+                onChange={(v) => updateMeasurement('chest', v)}
+              />
+              <NumericField
+                label="Обхват талии / живота (От)"
+                value={measurements.waist}
+                min={700}
+                max={1750}
+                step={5}
+                showCmHint
+                onChange={(v) => updateMeasurement('waist', v)}
+              />
+              <NumericField
+                label="Обхват бедер (Об)"
+                value={measurements.hip}
+                min={840}
+                max={1750}
+                step={5}
+                showCmHint
+                onChange={(v) => updateMeasurement('hip', v)}
+              />
+              <NumericField
+                label="Обхват шеи (Ош)"
+                value={measurements.neck}
+                min={320}
+                max={600}
+                step={2}
+                showCmHint
+                onChange={(v) => updateMeasurement('neck', v)}
+              />
+              <NumericField
+                label="Ширина плеч"
+                value={measurements.shoulderWidth}
+                min={360}
+                max={680}
+                step={2}
+                showCmHint
+                onChange={(v) => updateMeasurement('shoulderWidth', v)}
+              />
+              <NumericField
+                label="Скос плеча"
+                value={measurements.shoulderSlope}
+                min={15}
+                max={85}
+                step={1}
+                onChange={(v) => updateMeasurement('shoulderSlope', v)}
+              />
+              <NumericField
+                label="Длина изделия от ВТП"
+                value={measurements.garmentLength}
+                min={500}
+                max={1050}
+                step={5}
+                showCmHint
+                onChange={(v) => updateMeasurement('garmentLength', v)}
+              />
+              <NumericField
+                label="Обхват бицепса"
+                value={measurements.bicep}
+                min={260}
+                max={600}
+                step={2}
+                showCmHint
+                onChange={(v) => updateMeasurement('bicep', v)}
+              />
+              <NumericField
+                label="Длина короткого рукава"
+                value={measurements.sleeveLength}
+                min={150}
+                max={450}
+                step={5}
+                showCmHint
+                onChange={(v) => updateMeasurement('sleeveLength', v)}
+              />
+
+              <div className="rounded border border-slate-200 bg-slate-50 p-2">
+                <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
+                  <span>Ручная глубина проймы</span>
+                  <input
+                    type="checkbox"
+                    checked={hasManualArmscye}
+                    onChange={(e) =>
+                      updateMeasurement(
+                        'armscyeDepth',
+                        e.target.checked ? Math.round(metrics.armscyeDepthMm) : undefined,
+                      )
+                    }
+                  />
+                </label>
+                {hasManualArmscye ? (
+                  <div className="mt-2">
+                    <NumericField
+                      label="Глубина проймы"
+                      value={measurements.armscyeDepth ?? 270}
+                      min={180}
+                      max={340}
+                      step={2}
+                      onChange={(v) => updateMeasurement('armscyeDepth', v)}
+                    />
+                  </div>
+                ) : (
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    Авто по бицепсу: {metrics.armscyeDepthMm.toFixed(1)} мм (безопасный clamp
+                    220..290)
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <NumericField
+                label="СгIII (п/о груди 3-й)"
+                value={tsotshlCm.sg3}
+                min={42}
+                max={85}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('sg3', v)}
+              />
+              <NumericField
+                label="Ст (п/о талии / живота)"
+                value={tsotshlCm.st}
+                min={35}
+                max={87.5}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('st', v)}
+              />
+              <NumericField
+                label="Сб (п/о бедер)"
+                value={tsotshlCm.sb}
+                min={42}
+                max={87.5}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('sb', v)}
+              />
+              <NumericField
+                label="Сш (п/о шеи)"
+                value={tsotshlCm.ssh}
+                min={16}
+                max={30}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('ssh', v)}
+              />
+              <NumericField
+                label="Шп (ширина ската плеча)"
+                value={tsotshlCm.shp}
+                min={10}
+                max={22}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('shp', v)}
+              />
+              <NumericField
+                label="ДтсII (длина спинки до тал.)"
+                value={tsotshlCm.dts2}
+                min={34}
+                max={55}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('dts2', v)}
+              />
+              <NumericField
+                label="Впк (высота плеча косая)"
+                value={tsotshlCm.vpk}
+                min={34}
+                max={58}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('vpk', v)}
+              />
+
+              <div
+                className={`rounded border px-2.5 py-1.5 text-[11px] ${
+                  exactShoulderArc
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-amber-200 bg-amber-50 text-amber-800'
+                }`}
+              >
+                {exactShoulderArc
+                  ? `✓ Засечка дуг Шп и Впк: плечи ${measurements.shoulderWidth} мм, скос ${measurements.shoulderSlope} мм`
+                  : `ℹ Дуги Шп и Впк не пересекаются — взят средний скос ${measurements.shoulderSlope} мм`}
+              </div>
+
+              <NumericField
+                label="ДтпII (длина переда до тал.)"
+                value={tsotshlCm.dtp2}
+                min={35}
+                max={68}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('dtp2', v)}
+              />
+              {Math.abs(recommendedDropMm - fit.frontHemDrop) >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => updateFit('frontHemDrop', recommendedDropMm)}
+                  className="w-full cursor-pointer rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+                >
+                  Применить баланс переда из Дтп−Дтс ({recommendedDropMm} мм)
+                </button>
+              )}
+
+              <NumericField
+                label="Оп (обхват верха руки)"
+                value={tsotshlCm.op}
+                min={26}
+                max={60}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('op', v)}
+              />
+              <NumericField
+                label="Ди (длина изделия от ВТП)"
+                value={tsotshlCm.di}
+                min={50}
+                max={105}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('di', v)}
+              />
+              <NumericField
+                label="Др (длина рукава)"
+                value={tsotshlCm.dr}
+                min={15}
+                max={45}
+                step={0.5}
+                unit="см"
+                onChange={(v) => updateTsotshlField('dr', v)}
+              />
+
+              {/* Впрз (высота проймы сзади) */}
+              <div className="rounded border border-slate-200 bg-slate-50 p-2">
+                <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
+                  <span>Задать Впрз вручную</span>
+                  <input
+                    type="checkbox"
+                    checked={tsotshlCm.vprz !== undefined}
+                    onChange={(e) =>
+                      updateTsotshlField(
+                        'vprz',
+                        e.target.checked
+                          ? Math.round((metrics.armscyeDepthMm / 10) * 10) / 10
+                          : undefined,
+                      )
+                    }
+                  />
+                </label>
+                {tsotshlCm.vprz !== undefined && (
+                  <div className="mt-2">
+                    <NumericField
+                      label="Впрз (глубина проймы)"
+                      value={tsotshlCm.vprz}
+                      min={18}
+                      max={34}
+                      step={0.2}
+                      unit="см"
+                      onChange={(v) => updateTsotshlField('vprz', v)}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Опциональный учет Шс и ШгII в кривизне проймы */}
+              <div className="rounded border border-amber-200 bg-amber-50/50 p-2">
+                <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-800">
+                  <span>Учитывать Шс и ШгII в пройме</span>
+                  <input
+                    type="checkbox"
+                    checked={tsotshlCm.shs !== undefined || tsotshlCm.shg2 !== undefined}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        const defaultShs = Math.round((tsotshlCm.sg3 * 0.33 + 1.5) * 2) / 2;
+                        const defaultShg = Math.round((defaultShs - 1.2) * 2) / 2;
+                        const next: TsotshlMeasurementsCm = {
+                          ...tsotshlCm,
+                          shs: defaultShs,
+                          shg2: defaultShg,
+                        };
+                        setTsotshlCm(next);
+                        onChangeMeasurements(tsotshlCmToMeasurementsMm(next).measurements);
+                      } else {
+                        const next: TsotshlMeasurementsCm = {
+                          ...tsotshlCm,
+                          shs: undefined,
+                          shg2: undefined,
+                        };
+                        setTsotshlCm(next);
+                        onChangeMeasurements(tsotshlCmToMeasurementsMm(next).measurements);
+                      }
+                    }}
+                  />
+                </label>
+                {(tsotshlCm.shs !== undefined || tsotshlCm.shg2 !== undefined) && (
+                  <div className="mt-2 space-y-2">
+                    <NumericField
+                      label="Шс (1/2 ширины спины)"
+                      value={tsotshlCm.shs ?? 22}
+                      min={15}
+                      max={34}
+                      step={0.5}
+                      unit="см"
+                      onChange={(v) => updateTsotshlField('shs', v)}
+                    />
+                    <NumericField
+                      label="ШгII (1/2 ширины груди)"
+                      value={tsotshlCm.shg2 ?? 20.5}
+                      min={14}
+                      max={33}
+                      step={0.5}
+                      unit="см"
+                      onChange={(v) => updateTsotshlField('shg2', v)}
+                    />
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </CollapsibleSection>
 
         {/* 2. Секция: Посадка и фасон */}
@@ -579,40 +1119,13 @@ export function Sidebar({
             onChange={(v) => updateFit('shoulderShiftForward', v)}
           />
           <NumericField
-            label="Расширение горловины"
-            value={fit.neckWidthExtra}
-            min={0}
-            max={45}
-            step={1}
-            withSlider
-            onChange={(v) => updateFit('neckWidthExtra', v)}
-          />
-          <NumericField
-            label="Глубина горловины переда"
-            value={fit.frontNeckDepth}
-            min={55}
-            max={160}
-            step={2}
-            withSlider
-            onChange={(v) => updateFit('frontNeckDepth', v)}
-          />
-          <NumericField
             label="Глубина горловины спинки"
             value={fit.backNeckDepth}
             min={12}
-            max={55}
-            step={1}
+            max={65}
+            step={0.5}
             withSlider
             onChange={(v) => updateFit('backNeckDepth', v)}
-          />
-          <NumericField
-            label="Ширина бейки (готовый вид)"
-            value={fit.neckbandFinishedWidth}
-            min={12}
-            max={40}
-            step={1}
-            withSlider
-            onChange={(v) => updateFit('neckbandFinishedWidth', v)}
           />
           <NumericField
             label="Коэф. растяжения рибаны"

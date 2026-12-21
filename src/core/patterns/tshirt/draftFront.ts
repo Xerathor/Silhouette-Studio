@@ -36,7 +36,7 @@ export interface DraftFrontResult {
  * Строит деталь 2: Полочка (половина со сгибом по оси X = 0), Раздел 4.3 ТЗ + Этап 5.
  */
 export function draftFront(
-  _measurements: TshirtMeasurements,
+  measurements: TshirtMeasurements,
   fit: TshirtFitOptions,
   shared: BodySharedParams,
   options: { sizeLabel?: string; generatedDate?: string } = {},
@@ -97,9 +97,23 @@ export function draftFront(
 
   const maxSafeL1 = (0.86 * deltaY) / Math.max(0.25, shared.shoulderDownPerp.y);
   const armL1 = Math.min(0.64 * deltaY, maxSafeL1);
-  const armL2 = clamp(0.62 * deltaX + 50, 42, shared.armSide.x - 35);
+  let armL2 = clamp(0.62 * deltaX + 50, 42, shared.armSide.x - 35);
 
   const armC1: Point = addPoints(sp, scalePoint(shared.shoulderDownPerp, armL1));
+
+  // Прямой учет мерки ШгII (1/2 ширины груди между углами подмышек), если она явно задана:
+  if (measurements.chestHalfWidth !== undefined && measurements.chestHalfWidth > 0) {
+    const targetMidX = clamp(
+      measurements.chestHalfWidth + fit.chestEase * 0.1,
+      hps.x + 40,
+      shared.armSide.x - 10,
+    );
+    const tx = Math.max(0.2, shared.armscyeEndTangent.x);
+    const baseMidX = 0.125 * sp.x + 0.375 * armC1.x + 0.5 * shared.armSide.x;
+    const solvedL2 = (baseMidX - targetMidX) / (0.375 * tx);
+    armL2 = clamp(solvedL2, 24, shared.armSide.x - 30);
+  }
+
   const armC2: Point = subPoints(
     shared.armSide,
     scalePoint(shared.armscyeEndTangent, armL2),

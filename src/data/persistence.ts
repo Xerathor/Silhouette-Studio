@@ -7,7 +7,7 @@ import type {
 } from '../core/types';
 import { FIT_DEFAULT, PRINT_DEFAULT, XXXL_DEFAULT } from './presets';
 
-export const STORAGE_KEY = 'silhouette-studio-mvp-state-v3';
+export const STORAGE_KEY = 'silhouette-studio-mvp-state-v5';
 
 export type ActivePreset = 'xxxl' | 'my_size' | 'custom';
 
@@ -57,6 +57,12 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
     };
     if (isFiniteNumber(m.armscyeDepth) && m.armscyeDepth > 0) {
       measurements.armscyeDepth = m.armscyeDepth;
+    }
+    if (isFiniteNumber(m.backHalfWidth) && m.backHalfWidth > 0) {
+      measurements.backHalfWidth = m.backHalfWidth;
+    }
+    if (isFiniteNumber(m.chestHalfWidth) && m.chestHalfWidth > 0) {
+      measurements.chestHalfWidth = m.chestHalfWidth;
     }
 
     const printOptions: PrintOptions = {

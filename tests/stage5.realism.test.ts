@@ -12,6 +12,7 @@ import {
 } from '../src/core/geometry/math';
 import { packPatternPieces } from '../src/core/layout/packer';
 import { generateTshirt } from '../src/core/patterns/tshirt/generateTshirt';
+import { solveNeckForTargetFoldedCm } from '../src/core/patterns/tshirt/neckSolver';
 import { exportPatternPdf } from '../src/core/pdf/exportPdf';
 import { loadBrandLogoPng } from '../src/core/pdf/fontLoader';
 import type { Segment } from '../src/core/types';
@@ -205,5 +206,25 @@ describe('Stage 5 (v1.1): A-Line Silhouette, Mirror Hem Flare, Posture Shift & F
     });
     const doc = await PDFDocument.load(pdfBytes);
     expect(doc.getPageCount()).toBe(1 + tileGrid.printableTiles.length);
+  });
+
+  it('6. matches 6.0 cm finished front neckline depth and ~575 mm (28.8 cm folded) seam perimeter on MY_SIZE_FIT', () => {
+    // Готовая глубина спереди: 75 мм шов - 15 мм бейка = ровно 60 мм (6.0 см)
+    expect(MY_SIZE_FIT.frontNeckDepth - MY_SIZE_FIT.neckbandFinishedWidth).toBe(60);
+
+    const mySizeBundle = generateTshirt(MY_SIZE_PRESET, MY_SIZE_FIT);
+    // Периметр шва горловины попадает в целевой диапазон 570..582 мм (~28.5..29.1 см вдвое при вытягивании в линию)
+    expect(mySizeBundle.metrics.totalNeckMm).toBeGreaterThanOrEqual(568);
+    expect(mySizeBundle.metrics.totalNeckMm).toBeLessThanOrEqual(585);
+    // При комфортном периметре шва >= 520 мм предупреждение о тесной горловине не срабатывает
+    expect(
+      mySizeBundle.metrics.warnings.some((w) => w.includes('Периметр шва горловины')),
+    ).toBe(false);
+
+    // Решатель neckSolver сохраняет заданную глубину переда 75 мм (6.0 см готовая), подбирая ширину под 28.8..29.0 см шва вдвое
+    for (const targetSeamFoldedCm of [27.0, 28.8, 30.5]) {
+      const s = solveNeckForTargetFoldedCm(MY_SIZE_PRESET, MY_SIZE_FIT, targetSeamFoldedCm);
+      expect(Math.abs(s.achievedFoldedSeamCm - targetSeamFoldedCm)).toBeLessThanOrEqual(0.2);
+    }
   });
 });

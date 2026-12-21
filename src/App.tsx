@@ -23,6 +23,14 @@ import {
   STORAGE_KEY,
   type PersistedAppState,
 } from './data/persistence';
+import {
+  mergeImportedProfiles,
+  parseProfilesListJson,
+  PROFILES_STORAGE_KEY,
+  type SavedPatternProfile,
+  serializeProfilesForExport,
+  upsertProfile,
+} from './data/profiles';
 
 function loadInitialState(): PersistedAppState | null {
   try {
@@ -93,6 +101,73 @@ export default function App() {
   const [isExportingCalibration, setIsExportingCalibration] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
+  const [profiles, setProfiles] = useState<SavedPatternProfile[]>(() => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return [];
+      return parseProfilesListJson(window.localStorage.getItem(PROFILES_STORAGE_KEY));
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(profiles));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [profiles]);
+
+  const handleSaveProfile = (name: string) => {
+    setProfiles((prev) =>
+      upsertProfile(prev, name, { measurements, fit, printOptions }),
+    );
+  };
+
+  const handleLoadProfile = (profile: SavedPatternProfile) => {
+    setMeasurements({ ...profile.measurements });
+    setFit({ ...profile.fit });
+    setPrintOptions({ ...profile.printOptions });
+    setLayers((prev) => ({
+      ...prev,
+      showA4Grid: profile.printOptions.showA4Grid,
+      showSeamAllowance: profile.printOptions.includeSeamAllowance,
+    }));
+    setActivePreset('custom');
+  };
+
+  const handleDeleteProfile = (id: string) => {
+    setProfiles((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleExportProfilesJson = () => {
+    const jsonText = serializeProfilesForExport(profiles, {
+      name: activePreset === 'my_size' ? 'Мой размер' : 'Текущая выкройка',
+      state: { measurements, fit, printOptions },
+    });
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `silhouette-studio-profiles-${generatedDate}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleImportProfilesJson = (rawJson: string) => {
+    const imported = parseProfilesListJson(rawJson);
+    if (imported.length === 0) {
+      setExportError('Не удалось распознать профили в выбранном JSON-файле');
+      return;
+    }
+    setExportError(null);
+    setProfiles((prev) => mergeImportedProfiles(prev, imported));
+    handleLoadProfile(imported[0]);
+  };
 
   const handleCopyShareLink = async () => {
     try {
@@ -152,6 +227,11 @@ export default function App() {
         chestEase: MY_SIZE_FIT.chestEase,
         bellyEase: MY_SIZE_FIT.bellyEase,
         frontHemDrop: MY_SIZE_FIT.frontHemDrop,
+        neckWidthExtra: MY_SIZE_FIT.neckWidthExtra,
+        frontNeckDepth: MY_SIZE_FIT.frontNeckDepth,
+        backNeckDepth: MY_SIZE_FIT.backNeckDepth,
+        neckbandFinishedWidth: MY_SIZE_FIT.neckbandFinishedWidth,
+        neckbandStretchFactor: MY_SIZE_FIT.neckbandStretchFactor,
         silhouetteMode: MY_SIZE_FIT.silhouetteMode,
       }));
     } else {
@@ -161,6 +241,11 @@ export default function App() {
         chestEase: FIT_DEFAULT.chestEase,
         bellyEase: FIT_DEFAULT.bellyEase,
         frontHemDrop: FIT_DEFAULT.frontHemDrop,
+        neckWidthExtra: FIT_DEFAULT.neckWidthExtra,
+        frontNeckDepth: FIT_DEFAULT.frontNeckDepth,
+        backNeckDepth: FIT_DEFAULT.backNeckDepth,
+        neckbandFinishedWidth: FIT_DEFAULT.neckbandFinishedWidth,
+        neckbandStretchFactor: FIT_DEFAULT.neckbandStretchFactor,
         silhouetteMode: FIT_DEFAULT.silhouetteMode,
       }));
     }
@@ -250,6 +335,12 @@ export default function App() {
         onResetToDefault={handleResetToDefault}
         onCopyShareLink={handleCopyShareLink}
         shareCopied={shareCopied}
+        profiles={profiles}
+        onSaveProfile={handleSaveProfile}
+        onLoadProfile={handleLoadProfile}
+        onDeleteProfile={handleDeleteProfile}
+        onExportProfilesJson={handleExportProfilesJson}
+        onImportProfilesJson={handleImportProfilesJson}
         onDownloadPatternPdf={handleDownloadPatternPdf}
         onDownloadCalibrationPdf={handleDownloadCalibrationPdf}
       />

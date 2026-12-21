@@ -97,8 +97,12 @@ export interface TshirtMeasurements {
   garmentLength: number;  // Длина изделия от ВТП до низа
   bicep: number;          // Обхват плеча (бицепса) в самой широкой части
   sleeveLength: number;   // Длина короткого рукава от крайней точки плеча
-  armscyeDepth?: number;  // Опциональная ручная глубина проймы
+  armscyeDepth?: number;  // Опциональная ручная глубина проймы (Впрз)
+  backHalfWidth?: number; // Опциональная мерка ЦОТШЛ: Шс (1/2 ширины спины, мм)
+  chestHalfWidth?: number;// Опциональная мерка ЦОТШЛ: ШгII (1/2 ширины груди, мм)
 }
+
+export type MeasurementInputMode = 'standard_mm' | 'tsotshl_cm';
 
 export type SilhouetteMode = 'straight' | 'a_line' | 'fitted';
 
