@@ -37,15 +37,13 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Upload Pages artifact (on manual deploy)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
 
   deploy:
     name: Deploy to GitHub Pages
-    if: github.event_name == 'workflow_dispatch'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
