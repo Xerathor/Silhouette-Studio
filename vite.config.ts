@@ -5,17 +5,23 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  base: './',
   plugins: [
     react(),
     tailwindcss(),
     {
       name: 'copy-help-manual',
       closeBundle() {
-        const srcFile = path.resolve(process.cwd(), 'help-manual', 'index.html');
+        const srcDir = path.resolve(process.cwd(), 'help-manual');
         const destDir = path.resolve(process.cwd(), 'dist', 'help-manual');
-        if (fs.existsSync(srcFile)) {
+        if (fs.existsSync(srcDir)) {
           fs.mkdirSync(destDir, { recursive: true });
-          fs.copyFileSync(srcFile, path.join(destDir, 'index.html'));
+          for (const entry of fs.readdirSync(srcDir)) {
+            const fullSrc = path.join(srcDir, entry);
+            if (fs.statSync(fullSrc).isFile()) {
+              fs.copyFileSync(fullSrc, path.join(destDir, entry));
+            }
+          }
         }
       },
     },

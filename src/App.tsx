@@ -17,14 +17,19 @@ import {
   XXXL_DEFAULT,
 } from './data/presets';
 import {
+  decodeStateFromUrlSearch,
+  encodeStateToUrlHash,
   parsePersistedState,
   STORAGE_KEY,
   type PersistedAppState,
 } from './data/persistence';
 
-function loadPersistedState(): PersistedAppState | null {
+function loadInitialState(): PersistedAppState | null {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
+    if (typeof window === 'undefined') return null;
+    const fromUrl = decodeStateFromUrlSearch(window.location.search);
+    if (fromUrl) return fromUrl;
+    if (!window.localStorage) return null;
     return parsePersistedState(window.localStorage.getItem(STORAGE_KEY));
   } catch {
     return null;
@@ -46,7 +51,7 @@ function triggerPdfDownload(pdfBytes: Uint8Array, fileName: string): void {
 }
 
 export default function App() {
-  const initialSaved = useMemo(() => loadPersistedState(), []);
+  const initialSaved = useMemo(() => loadInitialState(), []);
 
   const [measurements, setMeasurements] = useState<TshirtMeasurements>(
     () => initialSaved?.measurements ?? { ...MY_SIZE_PRESET },
@@ -87,6 +92,24 @@ export default function App() {
   const [isExportingPattern, setIsExportingPattern] = useState(false);
   const [isExportingCalibration, setIsExportingCalibration] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+
+  const handleCopyShareLink = async () => {
+    try {
+      const token = encodeStateToUrlHash({
+        measurements,
+        fit,
+        printOptions,
+        activePreset,
+      });
+      const url = `${window.location.origin}${window.location.pathname}?p=${token}`;
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2000);
+    } catch {
+      setExportError('Не удалось скопировать ссылку в буфер обмена');
+    }
+  };
 
   const generatedDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const sizeLabel = activePreset === 'my_size' ? 'XXXL (MY_SIZE)' : 'XXXL';
@@ -129,6 +152,7 @@ export default function App() {
         chestEase: MY_SIZE_FIT.chestEase,
         bellyEase: MY_SIZE_FIT.bellyEase,
         frontHemDrop: MY_SIZE_FIT.frontHemDrop,
+        silhouetteMode: MY_SIZE_FIT.silhouetteMode,
       }));
     } else {
       setMeasurements({ ...XXXL_DEFAULT });
@@ -137,6 +161,7 @@ export default function App() {
         chestEase: FIT_DEFAULT.chestEase,
         bellyEase: FIT_DEFAULT.bellyEase,
         frontHemDrop: FIT_DEFAULT.frontHemDrop,
+        silhouetteMode: FIT_DEFAULT.silhouetteMode,
       }));
     }
     setActivePreset(preset);
@@ -223,6 +248,8 @@ export default function App() {
         onChangeLayers={setLayers}
         onSelectPreset={handleSelectPreset}
         onResetToDefault={handleResetToDefault}
+        onCopyShareLink={handleCopyShareLink}
+        shareCopied={shareCopied}
         onDownloadPatternPdf={handleDownloadPatternPdf}
         onDownloadCalibrationPdf={handleDownloadCalibrationPdf}
       />

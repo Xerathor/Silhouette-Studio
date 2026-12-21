@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import type {
+  FabricPresetId,
   PatternMetrics,
   PrintOptions,
+  SilhouetteMode,
   TileGrid,
   TshirtFitOptions,
   TshirtMeasurements,
 } from '../core/types';
 import { clamp } from '../core/geometry/math';
+import { FABRIC_PRESETS } from '../data/presets';
 import { MetricsPanel } from './MetricsPanel';
 
 export interface ViewportLayers {
@@ -32,6 +35,8 @@ export interface SidebarProps {
   onChangeLayers: (next: ViewportLayers) => void;
   onSelectPreset: (preset: 'xxxl' | 'my_size') => void;
   onResetToDefault: () => void;
+  onCopyShareLink: () => void;
+  shareCopied: boolean;
   onDownloadPatternPdf: () => void;
   onDownloadCalibrationPdf: () => void;
 }
@@ -183,6 +188,8 @@ export function Sidebar({
   onChangeLayers,
   onSelectPreset,
   onResetToDefault,
+  onCopyShareLink,
+  shareCopied,
   onDownloadPatternPdf,
   onDownloadCalibrationPdf,
 }: SidebarProps) {
@@ -197,26 +204,63 @@ export function Sidebar({
     key: K,
     val: TshirtFitOptions[K],
   ) => {
-    onChangeFit({ ...fit, [key]: val });
+    const resetsFabric =
+      key === 'chestEase' ||
+      key === 'bellyEase' ||
+      key === 'bicepEase' ||
+      key === 'neckbandStretchFactor' ||
+      key === 'sleeveCapEasePercent';
+    onChangeFit({
+      ...fit,
+      [key]: val,
+      ...(resetsFabric ? { fabricPreset: 'custom' } : {}),
+    });
   };
 
+  const handleSelectFabricPreset = (presetId: FabricPresetId) => {
+    if (presetId === 'custom') {
+      onChangeFit({ ...fit, fabricPreset: 'custom' });
+      return;
+    }
+    const found = FABRIC_PRESETS.find((p) => p.id === presetId);
+    if (!found) return;
+    onChangeFit({
+      ...fit,
+      fabricPreset: found.id,
+      chestEase: found.chestEase,
+      bellyEase: found.bellyEase,
+      bicepEase: found.bicepEase,
+      neckbandStretchFactor: found.neckbandStretchFactor,
+      sleeveCapEasePercent: found.sleeveCapEasePercent,
+    });
+  };
+
+  const currentSilhouette: SilhouetteMode = fit.silhouetteMode ?? 'straight';
   const hasManualArmscye = measurements.armscyeDepth !== undefined;
+  const baseUrl = import.meta.env.BASE_URL || '/';
 
   return (
     <aside className="flex h-full w-[372px] shrink-0 flex-col border-r border-slate-200 bg-white">
-      {/* Шапка и главные кнопки действий */}
+      {/* Шапка с фирменным логотипом и главными кнопками действий */}
       <div className="border-b border-slate-200 p-3.5">
-        <div className="mb-2.5 flex items-center justify-between">
-          <div>
-            <h1 className="text-sm font-bold tracking-tight text-slate-900">
-              Silhouette Studio
-            </h1>
-            <p className="text-[11px] text-slate-500">
-              Футболка трикотажная • Размер XXXL • A4 1:1
-            </p>
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <img
+              src={`${baseUrl}logo-ss.png`}
+              alt="Silhouette Studio"
+              className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 bg-amber-50/40 object-contain p-0.5 shadow-2xs"
+            />
+            <div>
+              <h1 className="text-sm font-bold tracking-tight text-slate-900">
+                Silhouette Studio
+              </h1>
+              <p className="text-[11px] text-slate-500">
+                Параметрические лекала • A4 1:1
+              </p>
+            </div>
           </div>
           <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
-            MVP
+            v1.1
           </span>
         </div>
 
@@ -275,15 +319,25 @@ export function Sidebar({
               Мой размер (132/122/150)
             </button>
           </div>
-          {/* Кнопка открытия иллюстрированного справочника для портного школы 90-х */}
-          <a
-            href="/help-manual/index.html"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
-          >
-            <span>📖 Справка портного (мерки 90-х: Сг, Шс, Дтс, Впк)</span>
-          </a>
+          {/* Справка портного и шеринг ссылкой */}
+          <div className="grid grid-cols-[1fr_auto] gap-1.5">
+            <a
+              href={`${baseUrl}help-manual/index.html`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11.5px] font-semibold text-amber-900 transition hover:bg-amber-100"
+            >
+              <span>📖 Справка (мерки 90-х)</span>
+            </a>
+            <button
+              type="button"
+              onClick={onCopyShareLink}
+              title="Скопировать ссылку с текущими мерками и настройками"
+              className="cursor-pointer rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              {shareCopied ? '✓ Ссылка!' : '🔗 Ссылка'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -294,6 +348,64 @@ export function Sidebar({
           tileGrid={tileGrid}
           targetEasePercent={fit.sleeveCapEasePercent}
         />
+
+        {/* Быстрый выбор силуэта и трикотажного полотна */}
+        <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800">Силуэт стана</span>
+              <span className="text-[11px] text-slate-400">
+                {currentSilhouette === 'a_line'
+                  ? 'По груди → к бёдрам'
+                  : currentSilhouette === 'fitted'
+                    ? 'Плавная талия'
+                    : 'Единая ширина'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['straight', 'Прямой'],
+                  ['a_line', 'А-силуэт'],
+                  ['fitted', 'Притал.'],
+                ] as const
+              ).map(([mode, title]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => updateFit('silhouetteMode', mode)}
+                  className={`cursor-pointer rounded px-2 py-1.5 text-xs font-medium transition ${
+                    currentSilhouette === mode
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-2">
+            <label className="mb-1 block text-xs font-semibold text-slate-800">
+              Пресет ткани (автоподбор прибавок и рибаны)
+            </label>
+            <select
+              value={fit.fabricPreset ?? 'custom'}
+              onChange={(e) =>
+                handleSelectFabricPreset(e.target.value as FabricPresetId)
+              }
+              className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none"
+            >
+              <option value="custom">— Ручные настройки прибавок —</option>
+              {FABRIC_PRESETS.map((fp) => (
+                <option key={fp.id} value={fp.id}>
+                  {fp.name} (+{fp.chestEase / 10} см, К={fp.neckbandStretchFactor})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
         {/* 1. Секция: Мерки (XXXL) */}
         <CollapsibleSection
@@ -452,10 +564,19 @@ export function Sidebar({
             label="Баланс переда (удлинение)"
             value={fit.frontHemDrop}
             min={0}
-            max={35}
+            max={45}
             step={1}
             withSlider
             onChange={(v) => updateFit('frontHemDrop', v)}
+          />
+          <NumericField
+            label="Баланс плеча (на сутулость)"
+            value={fit.shoulderShiftForward ?? 0}
+            min={-15}
+            max={25}
+            step={1}
+            withSlider
+            onChange={(v) => updateFit('shoulderShiftForward', v)}
           />
           <NumericField
             label="Расширение горловины"

@@ -85,6 +85,10 @@ export function generateTshirt(
   const metrics: PatternMetrics = {
     halfBodyWidthMm: shared.halfBodyWidthMm,
     fullGarmentWidthMm: shared.fullGarmentWidthMm,
+    chestGarmentWidthMm: shared.chestGarmentWidthMm,
+    hemGarmentWidthMm: shared.hemGarmentWidthMm,
+    silhouetteMode: shared.silhouetteMode,
+    shoulderShiftForwardMm: shared.shoulderShiftForwardMm,
     armscyeDepthMm: shared.armscyeDepthMm,
     shoulderBackMm: backResult.shoulderLengthMm,
     shoulderFrontMm: frontResult.shoulderLengthMm,

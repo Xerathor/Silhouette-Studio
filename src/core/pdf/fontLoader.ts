@@ -4,8 +4,9 @@ export interface CyrillicFontBytes {
 }
 
 let cachedFonts: CyrillicFontBytes | null = null;
+let cachedLogoPng: Uint8Array | null | undefined;
 
-async function readLocalFontFile(fileName: string): Promise<Uint8Array> {
+async function readLocalPublicAsset(subPathSegments: string[]): Promise<Uint8Array> {
   const isNode =
     typeof process !== 'undefined' &&
     typeof process.versions !== 'undefined' &&
@@ -16,16 +17,19 @@ async function readLocalFontFile(fileName: string): Promise<Uint8Array> {
     const pathModuleName = 'node:path';
     const fs = (await import(/* @vite-ignore */ fsModuleName)) as typeof import('node:fs/promises');
     const path = (await import(/* @vite-ignore */ pathModuleName)) as typeof import('node:path');
-    const fullPath = path.resolve(process.cwd(), 'public', 'fonts', fileName);
+    const fullPath = path.resolve(process.cwd(), 'public', ...subPathSegments);
     const buffer = await fs.readFile(fullPath);
     return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   }
 
-  const baseUrl = typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL ? import.meta.env.BASE_URL : '/';
+  const baseUrl =
+    typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+      ? import.meta.env.BASE_URL
+      : '/';
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-  const response = await fetch(`${normalizedBase}fonts/${fileName}`);
+  const response = await fetch(`${normalizedBase}${subPathSegments.join('/')}`);
   if (!response.ok) {
-    throw new Error(`Не удалось загрузить шрифт ${fileName}: HTTP ${response.status}`);
+    throw new Error(`Не удалось загрузить ресурс ${subPathSegments.join('/')}: HTTP ${response.status}`);
   }
   const arrayBuffer = await response.arrayBuffer();
   return new Uint8Array(arrayBuffer);
@@ -40,9 +44,24 @@ export async function loadCyrillicFonts(): Promise<CyrillicFontBytes> {
     return cachedFonts;
   }
   const [regular, bold] = await Promise.all([
-    readLocalFontFile('DejaVuSans.ttf'),
-    readLocalFontFile('DejaVuSans-Bold.ttf'),
+    readLocalPublicAsset(['fonts', 'DejaVuSans.ttf']),
+    readLocalPublicAsset(['fonts', 'DejaVuSans-Bold.ttf']),
   ]);
   cachedFonts = { regular, bold };
   return cachedFonts;
+}
+
+/**
+ * Загружает фирменный логотип public/logo-ss.png для титульного листа PDF (если файл доступен).
+ */
+export async function loadBrandLogoPng(): Promise<Uint8Array | null> {
+  if (cachedLogoPng !== undefined) {
+    return cachedLogoPng;
+  }
+  try {
+    cachedLogoPng = await readLocalPublicAsset(['logo-ss.png']);
+  } catch {
+    cachedLogoPng = null;
+  }
+  return cachedLogoPng;
 }

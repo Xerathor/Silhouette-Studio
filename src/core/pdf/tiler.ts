@@ -1,3 +1,5 @@
+import { type PathD, rectClipD } from 'clipper2-ts';
+import { sampleContourVertices } from '../geometry/bezier';
 import type {
   A4Tile,
   BoundingBox,
@@ -85,13 +87,21 @@ export function buildTileGrid(
   const stepXMm = tileWidthMm - overlapMm;
   const stepYMm = tileHeightMm - overlapMm;
 
-  const pieceWorldBoxes = canvas.pieces.map((piece) =>
-    getPieceWorldBoundingBox(piece, printOptions.includeSeamAllowance),
-  );
+  const pieceGeometries = canvas.pieces.map((piece) => {
+    const box = getPieceWorldBoundingBox(piece, printOptions.includeSeamAllowance);
+    const activeContour = printOptions.includeSeamAllowance
+      ? piece.cutContour
+      : piece.seamContour;
+    const poly: PathD = sampleContourVertices(activeContour, 1.0).map((pt) => ({
+      x: piece.origin.x + pt.x,
+      y: piece.origin.y + pt.y,
+    }));
+    return { box, poly };
+  });
 
   let maxExtentX = Math.max(0, canvas.widthMm);
   let maxExtentY = Math.max(0, canvas.heightMm);
-  for (const box of pieceWorldBoxes) {
+  for (const { box } of pieceGeometries) {
     if (box.maxX > maxExtentX) maxExtentX = box.maxX;
     if (box.maxY > maxExtentY) maxExtentY = box.maxY;
   }
@@ -127,7 +137,21 @@ export function buildTileGrid(
         height: tileHeightMm,
       };
 
-      const hasContent = pieceWorldBoxes.some((pieceBox) => boxesIntersect(pieceBox, tileBox));
+      const hasContent = pieceGeometries.some(({ box, poly }) => {
+        if (!boxesIntersect(box, tileBox)) return false;
+        if (poly.length < 3) return true;
+        const clipped = rectClipD(
+          {
+            left: tileBox.minX + OVERLAP_EPS_MM,
+            top: tileBox.minY + OVERLAP_EPS_MM,
+            right: tileBox.maxX - OVERLAP_EPS_MM,
+            bottom: tileBox.maxY - OVERLAP_EPS_MM,
+          },
+          poly,
+          3,
+        );
+        return clipped.length > 0;
+      });
       const isEmpty = !hasContent;
       const printPageNumber = isEmpty ? null : nextPageNumber++;
 

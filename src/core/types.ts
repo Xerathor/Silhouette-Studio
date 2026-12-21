@@ -100,6 +100,15 @@ export interface TshirtMeasurements {
   armscyeDepth?: number;  // Опциональная ручная глубина проймы
 }
 
+export type SilhouetteMode = 'straight' | 'a_line' | 'fitted';
+
+export type FabricPresetId =
+  | 'kulirka_lycra'
+  | 'kulirka_cotton'
+  | 'footer_2thread'
+  | 'interlock'
+  | 'custom';
+
 export interface TshirtFitOptions {
   chestEase: number;             // Прибавка к обхвату груди (на весь обхват)
   bellyEase: number;             // Минимальная прибавка к талии/бедрам
@@ -113,6 +122,9 @@ export interface TshirtFitOptions {
   sleeveCapEasePercent: number;  // Целевая посадка оката рукава в % (1%..3%)
   seamAllowance: number;         // Основной припуск на шов (например, 10 мм)
   hemAllowance: number;          // Припуск на подгибку низа изделия и рукава (например, 25 мм)
+  silhouetteMode?: SilhouetteMode; // Силуэт стана: прямой / А-силуэт к бедрам / приталенный
+  shoulderShiftForward?: number;   // Смещение плечевого шва вперед на сутулость (-15..+25 мм)
+  fabricPreset?: FabricPresetId;   // Выбранный пресет трикотажного полотна
 }
 
 export interface PrintOptions {
@@ -127,6 +139,10 @@ export interface PrintOptions {
 export interface PatternMetrics {
   halfBodyWidthMm: number;
   fullGarmentWidthMm: number;
+  chestGarmentWidthMm: number;
+  hemGarmentWidthMm: number;
+  silhouetteMode: SilhouetteMode;
+  shoulderShiftForwardMm: number;
   armscyeDepthMm: number;
   shoulderBackMm: number;
   shoulderFrontMm: number;

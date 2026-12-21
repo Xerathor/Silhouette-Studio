@@ -80,6 +80,15 @@ function toPositiveClipperPath(pts: Point[]): PathD | null {
   return isPositiveD(path) ? path : reversePathD(path);
 }
 
+function reflectPointAcrossLine(pt: Point, lineOrigin: Point, lineUnitDir: Point): Point {
+  const v = subPoints(pt, lineOrigin);
+  const projScalar = dotVec(v, lineUnitDir);
+  return {
+    x: lineOrigin.x + 2 * projScalar * lineUnitDir.x - v.x,
+    y: lineOrigin.y + 2 * projScalar * lineUnitDir.y - v.y,
+  };
+}
+
 function cloneContour(contour: Contour): Contour {
   return {
     closed: contour.closed,
@@ -177,7 +186,8 @@ export function buildOffsetContour(
     }
   }
 
-  // Угловые клинья на выпуклых поворотах (miter или скошенный bevel при экстремально остром угле)
+  // Угловые клинья на выпуклых поворотах (miter, bevel или зеркальный уступ подгибки низа 'hem')
+  const acuteHemClipPlanes: PathD[] = [];
   const n = chords.length;
   for (let i = 0; i < n; i += 1) {
     const c1 = chords[i];
@@ -192,6 +202,81 @@ export function buildOffsetContour(
     const corner = c1.b;
     const o1 = addPoints(corner, scalePoint(c1.outwardNormal, c1.allowance));
     const o2 = addPoints(corner, scalePoint(c2.outwardNormal, c2.allowance));
+
+    // Проверка стыка шва ('seam') и подгибки низа ('hem') для зеркального расклешения подгибки:
+    // когда боковой/нижний шов подходит к линии подгибки не под 90° (например, зауженный рукав),
+    // припуск подгибки отражается зеркально относительно линии сгиба низа, чтобы при подвороте края сошлись 1:1.
+    const isSeamToHem = c1.edgeType === 'seam' && c2.edgeType === 'hem';
+    const isHemToSeam = c1.edgeType === 'hem' && c2.edgeType === 'seam';
+    if ((isSeamToHem || isHemToSeam) && c1.allowance > 1e-4 && c2.allowance > 1e-4) {
+      const seamChord = isSeamToHem ? c1 : c2;
+      const hemChord = isSeamToHem ? c2 : c1;
+      const cosDot = dotVec(c1.dir, c2.dir);
+
+      // Заметное отклонение угла от 90° (более ~0.6°)
+      if (Math.abs(cosDot) > 0.01) {
+        const seamOffsetOrigin = addPoints(
+          corner,
+          scalePoint(seamChord.outwardNormal, seamChord.allowance),
+        );
+        const foldCrossK = intersectInfiniteLines(
+          seamOffsetOrigin,
+          seamChord.dir,
+          corner,
+          hemChord.dir,
+        );
+        const insideHemOrigin = addPoints(
+          corner,
+          scalePoint(hemChord.outwardNormal, -hemChord.allowance),
+        );
+        const insideSeamPt = intersectInfiniteLines(
+          seamOffsetOrigin,
+          seamChord.dir,
+          insideHemOrigin,
+          hemChord.dir,
+        );
+
+        if (foldCrossK && insideSeamPt) {
+          const mirrorPt = reflectPointAcrossLine(insideSeamPt, corner, hemChord.dir);
+          const hemOffsetCorner = addPoints(
+            corner,
+            scalePoint(hemChord.outwardNormal, hemChord.allowance),
+          );
+
+          if (cosDot > 0.01) {
+            // Заужение к низу (тупой внутренний угол, как у рукава): расширяем подгибку зеркальным уступом наружу
+            const mirrorWedge = isSeamToHem
+              ? toPositiveClipperPath([corner, foldCrossK, mirrorPt, hemOffsetCorner])
+              : toPositiveClipperPath([corner, hemOffsetCorner, mirrorPt, foldCrossK]);
+            if (mirrorWedge) {
+              piecesToUnion.push(mirrorWedge);
+              continue;
+            }
+          } else if (cosDot < -0.01) {
+            // Расширение к низу (острый угол у низа): подрезаем излишек припуска зеркально внутрь
+            const cutDir = normalizeVec(subPoints(mirrorPt, foldCrossK));
+            if (Math.hypot(cutDir.x, cutDir.y) > 1e-6) {
+              // Направляем нормаль внутрь детали
+              const toCorner = subPoints(corner, foldCrossK);
+              const candidateInward = normalizeVec({ x: -cutDir.y, y: cutDir.x });
+              const inward =
+                dotVec(candidateInward, toCorner) >= 0
+                  ? candidateInward
+                  : scalePoint(candidateInward, -1);
+              const ext = 20_000;
+              const pA = addPoints(foldCrossK, scalePoint(cutDir, -ext));
+              const pB = addPoints(foldCrossK, scalePoint(cutDir, ext));
+              const pC = addPoints(pB, scalePoint(inward, ext));
+              const pD = addPoints(pA, scalePoint(inward, ext));
+              const clipPoly = toPositiveClipperPath([pA, pB, pC, pD]);
+              if (clipPoly) {
+                acuteHemClipPlanes.push(clipPoly);
+              }
+            }
+          }
+        }
+      }
+    }
 
     const miter = intersectInfiniteLines(o1, c1.dir, o2, c2.dir);
     const miterLimit = miterLimitRatio * Math.hypot(c1.allowance, c2.allowance);
@@ -221,6 +306,10 @@ export function buildOffsetContour(
 
   // 3. Булево объединение через Clipper2 гарантирует 0 самопересечений и 0 петель
   let merged = unionD(piecesToUnion, FillRule.NonZero, CLIPPER_PRECISION);
+
+  for (const clipPoly of acuteHemClipPlanes) {
+    merged = intersectD(merged, [clipPoly], FillRule.NonZero, CLIPPER_PRECISION);
+  }
 
   // 4. Если у детали есть ребра сгиба ('fold'), жестко отсекаем полуплоскостью сгиба (припуск = 0 мм)
   const foldSegments = seamContour.segments.filter((s) => s.edgeType === 'fold');

@@ -8,6 +8,7 @@ import {
 import { exportPatternPdf } from '../src/core/pdf/exportPdf';
 import { loadCyrillicFonts } from '../src/core/pdf/fontLoader';
 import { getPieceWorldBoundingBox } from '../src/core/pdf/tiler';
+import { sampleContourVertices } from '../src/core/geometry/bezier';
 import { packPatternPieces } from '../src/core/layout/packer';
 import { generateTshirt } from '../src/core/patterns/tshirt/generateTshirt';
 import type { BoundingBox, Contour, PackedCanvas, PatternPiece } from '../src/core/types';
@@ -583,8 +584,21 @@ describe('7.4. PDF Tiling & 1:1 Scale Verification (pdf.tiling.test.ts)', () => 
     expect(tileGrid.printableTiles.length).toBeGreaterThan(0);
 
     for (const piece of tshirtCanvas.pieces) {
-      const worldBoxWithAllowances = getPieceWorldBoundingBox(piece, true);
-      expect(isBoxFullyCoveredByTiles(worldBoxWithAllowances, printableBoxes)).toBe(true);
+      for (const contour of [piece.seamContour, piece.cutContour]) {
+        const pts = sampleContourVertices(contour, 1.0);
+        for (const pt of pts) {
+          const wx = piece.origin.x + pt.x;
+          const wy = piece.origin.y + pt.y;
+          const covered = printableBoxes.some(
+            (t) =>
+              wx >= t.minX - 1e-4 &&
+              wx <= t.maxX + 1e-4 &&
+              wy >= t.minY - 1e-4 &&
+              wy <= t.maxY + 1e-4,
+          );
+          expect(covered).toBe(true);
+        }
+      }
     }
   });
 

@@ -5,6 +5,7 @@ import type {
   Notch,
   PatternPiece,
   Point,
+  Segment,
   TshirtFitOptions,
   TshirtMeasurements,
 } from '../../types';
@@ -14,16 +15,17 @@ import {
   pointOnChainFromEnd,
   segmentLength,
 } from '../../geometry/bezier';
-import { addPoints, clamp, scalePoint } from '../../geometry/math';
+import { addPoints, clamp, scalePoint, subPoints } from '../../geometry/math';
 import { buildOffsetContour, projectNotchToCutContour } from '../../geometry/offset';
-import type { BodySharedParams } from './shared';
+import { buildBodySideSeamSegment, type BodySharedParams } from './shared';
 
 export interface DraftBackResult {
   piece: PatternPiece;
   neckSegment: CubicBezierSegment;
   shoulderSegment: LineSegment;
   armscyeSegment: CubicBezierSegment;
-  sideSegment: LineSegment;
+  sideSegment: Segment;
+  hemSegment: Segment;
   neckLengthMm: number;
   shoulderLengthMm: number;
   armscyeLengthMm: number;
@@ -31,7 +33,7 @@ export interface DraftBackResult {
 }
 
 /**
- * Строит деталь 1: Спинка (половина со сгибом по оси X = 0), Раздел 4.2 ТЗ.
+ * Строит деталь 1: Спинка (половина со сгибом по оси X = 0), Раздел 4.2 ТЗ + Этап 5.
  */
 export function draftBack(
   _measurements: TshirtMeasurements,
@@ -42,27 +44,31 @@ export function draftBack(
   const sizeLabel = options.sizeLabel ?? 'XXXL';
   const generatedDate = options.generatedDate ?? new Date().toISOString().slice(0, 10);
 
-  const backNeckDepth = clamp(fit.backNeckDepth, 10, shared.armscyeDepthMm * 0.45);
-  const cbNeck: Point = { x: 0, y: backNeckDepth };
+  const hps = shared.backHps;
+  const sp = shared.backSp;
+
+  const rawBackNeckDepth = clamp(fit.backNeckDepth, 10, shared.armscyeDepthMm * 0.45);
+  // При смещении плеча вперед (hps.y < 0) росток на сгибе поднимается синхронно, сохраняя глубину выреза
+  const cbNeckY = Math.max(4, hps.y + rawBackNeckDepth);
+  const effectiveBackNeckDrop = Math.max(8, cbNeckY - hps.y);
+
+  const cbNeck: Point = { x: 0, y: cbNeckY };
   const cbHem: Point = { x: 0, y: shared.garmentLengthMm };
 
-  // 1. Горловина спинки (CB_neck -> HPS): 90 градусов к сгибу и 90 градусов к плечу в точке HPS
+  // 1. Горловина спинки (CB_neck -> HPS): 90° к сгибу и 90° к плечу в точке HPS
   const neckC1: Point = {
-    x: shared.neckHalfWidthMm * 0.55,
-    y: backNeckDepth,
+    x: hps.x * 0.55,
+    y: cbNeckY,
   };
-  const neckHandle2Len = Math.min(backNeckDepth * 0.68, shared.neckHalfWidthMm * 0.38);
-  const neckC2: Point = addPoints(
-    shared.hps,
-    scalePoint(shared.shoulderDownPerp, neckHandle2Len),
-  );
+  const neckHandle2Len = Math.min(effectiveBackNeckDrop * 0.68, hps.x * 0.38);
+  const neckC2: Point = addPoints(hps, scalePoint(shared.shoulderDownPerp, neckHandle2Len));
 
   const neckSegment: CubicBezierSegment = {
     kind: 'cubic',
     p0: cbNeck,
     c1: neckC1,
     c2: neckC2,
-    p3: { ...shared.hps },
+    p3: { ...hps },
     edgeType: 'seam',
     label: 'back-neck',
   };
@@ -70,31 +76,29 @@ export function draftBack(
   // 2. Плечевой шов (HPS -> SP)
   const shoulderSegment: LineSegment = {
     kind: 'line',
-    p0: { ...shared.hps },
-    p1: { ...shared.sp },
+    p0: { ...hps },
+    p1: { ...sp },
     edgeType: 'seam',
     label: 'back-shoulder',
   };
 
-  // 3. Пройма спинки (SP -> Arm_side):
-  // - В точке SP касательная строго перпендикулярна плечевому шву (90°)
-  // - В точке Arm_side касательная строго горизонтальна (90° к вертикальному боковому шву)
-  const deltaY = shared.armscyeDepthMm - shared.shoulderSlopeMm;
-  const deltaX = shared.halfBodyWidthMm - shared.shoulderHalfWidthMm;
+  // 3. Пройма спинки (SP -> Arm_side): 90° к плечу в SP и 90° к боковому шву в Arm_side
+  const deltaY = Math.max(80, shared.armSide.y - sp.y);
+  const deltaX = Math.max(15, shared.armSide.x - sp.x);
 
   const maxSafeL1 = (0.82 * deltaY) / Math.max(0.25, shared.shoulderDownPerp.y);
   const armL1 = Math.min(0.52 * deltaY, maxSafeL1);
-  const armL2 = clamp(0.62 * deltaX + 26, 28, shared.halfBodyWidthMm - 35);
+  const armL2 = clamp(0.62 * deltaX + 26, 28, shared.armSide.x - 35);
 
-  const armC1: Point = addPoints(shared.sp, scalePoint(shared.shoulderDownPerp, armL1));
-  const armC2: Point = {
-    x: shared.halfBodyWidthMm - armL2,
-    y: shared.armscyeDepthMm,
-  };
+  const armC1: Point = addPoints(sp, scalePoint(shared.shoulderDownPerp, armL1));
+  const armC2: Point = subPoints(
+    shared.armSide,
+    scalePoint(shared.armscyeEndTangent, armL2),
+  );
 
   const armscyeSegment: CubicBezierSegment = {
     kind: 'cubic',
-    p0: { ...shared.sp },
+    p0: { ...sp },
     c1: armC1,
     c2: armC2,
     p3: { ...shared.armSide },
@@ -103,22 +107,31 @@ export function draftBack(
   };
 
   // 4. Боковой шов (Arm_side -> Hem_side)
-  const sideSegment: LineSegment = {
-    kind: 'line',
-    p0: { ...shared.armSide },
-    p1: { ...shared.hemSide },
-    edgeType: 'seam',
-    label: 'back-side',
-  };
+  const sideSegment = buildBodySideSeamSegment(shared, 'back-side');
 
-  // 5. Низ спинки (Hem_side -> CB_hem)
-  const hemSegment: LineSegment = {
-    kind: 'line',
-    p0: { ...shared.hemSide },
-    p1: cbHem,
-    edgeType: 'hem',
-    label: 'back-hem',
-  };
+  // 5. Низ спинки (Hem_side -> CB_hem):
+  // прямая для прямого/приталенного стана; плавная лекальная дуга 90° при расклешении А-силуэта
+  const hemSegment: Segment =
+    shared.hemSideLiftMm <= 0.2
+      ? {
+          kind: 'line',
+          p0: { ...shared.hemSide },
+          p1: cbHem,
+          edgeType: 'hem',
+          label: 'back-hem',
+        }
+      : {
+          kind: 'cubic',
+          p0: { ...shared.hemSide },
+          c1: addPoints(
+            shared.hemSide,
+            scalePoint(shared.hemStartTangent, shared.bottomHalfBodyWidthMm * 0.38),
+          ),
+          c2: { x: shared.bottomHalfBodyWidthMm * 0.42, y: shared.garmentLengthMm },
+          p3: cbHem,
+          edgeType: 'hem',
+          label: 'back-hem',
+        };
 
   // 6. Центр спинки — сгиб (CB_hem -> CB_neck, припуск = 0 мм)
   const foldSegment: LineSegment = {
@@ -182,7 +195,7 @@ export function draftBack(
   ];
 
   const grainX = shared.halfBodyWidthMm * 0.28;
-  const grainTopY = Math.max(backNeckDepth + 110, shared.armscyeDepthMm * 0.75);
+  const grainTopY = Math.max(cbNeckY + 110, shared.armscyeDepthMm * 0.75);
   const grainBottomY = Math.max(grainTopY + 140, shared.garmentLengthMm - 110);
 
   const piece: PatternPiece = {
@@ -198,7 +211,7 @@ export function draftBack(
       label: 'ДОЛЕВАЯ',
     },
     foldLine: {
-      start: { x: 0, y: backNeckDepth + 45 },
+      start: { x: 0, y: cbNeckY + 45 },
       end: { x: 0, y: shared.garmentLengthMm - 45 },
       inwardNormal: { x: 1, y: 0 },
       label: 'СГИБ ТКАНИ (ПРИПУСК 0 ММ)',
@@ -224,6 +237,7 @@ export function draftBack(
     shoulderSegment,
     armscyeSegment,
     sideSegment,
+    hemSegment,
     neckLengthMm: cubicLength(neckSegment),
     shoulderLengthMm: segmentLength(shoulderSegment),
     armscyeLengthMm: armscyeLen,

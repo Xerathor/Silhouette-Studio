@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { parsePersistedState } from '../src/data/persistence';
-import { FIT_DEFAULT, MY_SIZE_PRESET, PRINT_DEFAULT, XXXL_DEFAULT } from '../src/data/presets';
+import {
+  decodeStateFromUrlSearch,
+  encodeStateToUrlHash,
+  parsePersistedState,
+} from '../src/data/persistence';
+import {
+  FIT_DEFAULT,
+  MY_SIZE_FIT,
+  MY_SIZE_PRESET,
+  PRINT_DEFAULT,
+  XXXL_DEFAULT,
+} from '../src/data/presets';
 
 describe('localStorage persistence (parsePersistedState)', () => {
   it('does not resurrect manual armscyeDepth after it was switched off or XXXL preset was chosen', () => {
@@ -50,5 +60,17 @@ describe('localStorage persistence (parsePersistedState)', () => {
     expect(partial.fit.seamAllowance).toBe(FIT_DEFAULT.seamAllowance);
     expect(partial.printOptions.marginMm).toBe(12);
     expect(partial.activePreset).toBe('custom');
+  });
+
+  it('round-trips full pattern state cleanly through URL share query (?p=...)', () => {
+    const original = {
+      measurements: MY_SIZE_PRESET,
+      fit: MY_SIZE_FIT,
+      printOptions: PRINT_DEFAULT,
+      activePreset: 'my_size' as const,
+    };
+    const token = encodeStateToUrlHash(original);
+    const decoded = decodeStateFromUrlSearch(`?p=${token}`);
+    expect(decoded).toEqual(original);
   });
 });

@@ -1,4 +1,4 @@
-import { PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib';
+import { PDFDocument, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { FIT_DEFAULT, MM_TO_PT, XXXL_DEFAULT } from '../../data/presets';
 import type {
@@ -12,7 +12,7 @@ import type {
   TshirtFitOptions,
   TshirtMeasurements,
 } from '../types';
-import { loadCyrillicFonts } from './fontLoader';
+import { loadBrandLogoPng, loadCyrillicFonts } from './fontLoader';
 import {
   beginTileClipMm,
   drawContourMm,
@@ -259,27 +259,46 @@ function drawTitlePage(
     metrics?: Partial<PatternMetrics>;
   },
   fonts: { regular: PDFFont; bold: PDFFont },
+  logoImage: PDFImage | null,
   totalPages: number,
 ): void {
   const dark: RgbColorTuple = { r: 0.08, g: 0.1, b: 0.14 };
   const muted: RgbColorTuple = { r: 0.36, g: 0.4, b: 0.46 };
   const warnColor: RgbColorTuple = { r: 0.72, g: 0.14, b: 0.14 };
 
+  // Фирменный логотип Silhouette Studio в правом верхнем углу титульного листа
+  if (logoImage) {
+    const logoSizeMm = 17;
+    const r = mapper.rectPt(195 - logoSizeMm, 7.5, logoSizeMm, logoSizeMm);
+    page.drawImage(logoImage, {
+      x: r.x,
+      y: r.y,
+      width: r.width,
+      height: r.height,
+    });
+  }
+
   // Заголовок титульного листа
-  drawTextMm(page, mapper, `${input.title} — Размер ${input.sizeLabel}`, 15, 17, {
+  drawTextMm(page, mapper, `${input.title} — Размер ${input.sizeLabel}`, 15, 16.5, {
     font: fonts.bold,
-    sizePt: 14,
+    sizePt: 13.5,
     color: dark,
   });
+  const silLabel =
+    input.fit.silhouetteMode === 'a_line'
+      ? 'А-силуэт'
+      : input.fit.silhouetteMode === 'fitted'
+        ? 'Приталенный'
+        : 'Прямой силуэт';
   drawTextMm(
     page,
     mapper,
-    `Дата генерации: ${input.generatedDate}   |   Листов с лекалами: ${grid.printableTiles.length} из ${grid.allTiles.length} ячеек сетки (всего стр. PDF: ${totalPages})`,
+    `Дата: ${input.generatedDate} | ${silLabel} | Листов лекал: ${grid.printableTiles.length} из ${grid.allTiles.length} (всего стр. PDF: ${totalPages})`,
     15,
-    22.5,
+    22,
     {
       font: fonts.regular,
-      sizePt: 8,
+      sizePt: 7.8,
       color: muted,
     },
   );
@@ -551,15 +570,26 @@ export async function exportPatternPdf(input: ExportPdfInput): Promise<ExportPdf
   });
   const totalPages = 1 + tileGrid.printableTiles.length;
 
-  const fontBytes = await loadCyrillicFonts();
+  const [fontBytes, logoBytes] = await Promise.all([
+    loadCyrillicFonts(),
+    loadBrandLogoPng(),
+  ]);
   const pdfDoc = await PDFDocument.create();
   pdfDoc.registerFontkit(fontkit);
   pdfDoc.setTitle(`${title} (${sizeLabel}) — A4 1:1`);
-  pdfDoc.setCreator('Silhouette Studio Pattern Maker MVP');
+  pdfDoc.setCreator('Silhouette Studio Pattern Maker');
 
   const regularFont = await pdfDoc.embedFont(fontBytes.regular);
   const boldFont = await pdfDoc.embedFont(fontBytes.bold);
   const fonts = { regular: regularFont, bold: boldFont };
+  let logoImage: PDFImage | null = null;
+  if (logoBytes) {
+    try {
+      logoImage = await pdfDoc.embedPng(logoBytes);
+    } catch {
+      logoImage = null;
+    }
+  }
 
   const pageWidthPt = input.printOptions.paperWidthMm * MM_TO_PT;
   const pageHeightPt = input.printOptions.paperHeightMm * MM_TO_PT;
@@ -585,6 +615,7 @@ export async function exportPatternPdf(input: ExportPdfInput): Promise<ExportPdf
       generatedDate,
     },
     fonts,
+    logoImage,
     totalPages,
   );
 

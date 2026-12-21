@@ -1,7 +1,13 @@
-import type { PrintOptions, TshirtFitOptions, TshirtMeasurements } from '../core/types';
+import type {
+  FabricPresetId,
+  PrintOptions,
+  SilhouetteMode,
+  TshirtFitOptions,
+  TshirtMeasurements,
+} from '../core/types';
 import { FIT_DEFAULT, PRINT_DEFAULT, XXXL_DEFAULT } from './presets';
 
-export const STORAGE_KEY = 'silhouette-studio-mvp-state-v2';
+export const STORAGE_KEY = 'silhouette-studio-mvp-state-v3';
 
 export type ActivePreset = 'xxxl' | 'my_size' | 'custom';
 
@@ -65,12 +71,57 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
     const activePreset: ActivePreset =
       preset === 'xxxl' || preset === 'my_size' || preset === 'custom' ? preset : 'custom';
 
+    const mergedFit: TshirtFitOptions = {
+      ...FIT_DEFAULT,
+      ...pickNumbers(FIT_DEFAULT, f),
+    };
+    const sil = f.silhouetteMode;
+    if (sil === 'straight' || sil === 'a_line' || sil === 'fitted') {
+      mergedFit.silhouetteMode = sil as SilhouetteMode;
+    }
+    const fab = f.fabricPreset;
+    if (
+      fab === 'kulirka_lycra' ||
+      fab === 'kulirka_cotton' ||
+      fab === 'footer_2thread' ||
+      fab === 'interlock' ||
+      fab === 'custom'
+    ) {
+      mergedFit.fabricPreset = fab as FabricPresetId;
+    }
+
     return {
       measurements,
-      fit: { ...FIT_DEFAULT, ...pickNumbers(FIT_DEFAULT, f) },
+      fit: mergedFit,
       printOptions,
       activePreset,
     };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Кодирует текущие параметры выкройки в компактную URL-строку (?p=...) для шеринга ссылкой без бэкенда.
+ */
+export function encodeStateToUrlHash(state: PersistedAppState): string {
+  const json = JSON.stringify(state);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return encodeURIComponent(btoa(bin));
+}
+
+export function decodeStateFromUrlSearch(search: string): PersistedAppState | null {
+  try {
+    const params = new URLSearchParams(search);
+    const encoded = params.get('p');
+    if (!encoded) return null;
+    const bin = atob(decodeURIComponent(encoded));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    const json = new TextDecoder().decode(bytes);
+    return parsePersistedState(json);
   } catch {
     return null;
   }

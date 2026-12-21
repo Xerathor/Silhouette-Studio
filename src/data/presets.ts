@@ -1,4 +1,9 @@
-import type { PrintOptions, TshirtFitOptions, TshirtMeasurements } from '../core/types';
+import type {
+  FabricPresetId,
+  PrintOptions,
+  TshirtFitOptions,
+  TshirtMeasurements,
+} from '../core/types';
 
 /**
  * Канонический дефолтный пресет XXXL из Раздела 3 TZ_Pattern_MVP.md.
@@ -35,6 +40,60 @@ export const MY_SIZE_PRESET: TshirtMeasurements = {
   armscyeDepth: 270,
 };
 
+export interface FabricPresetDefinition {
+  id: Exclude<FabricPresetId, 'custom'>;
+  name: string;
+  description: string;
+  chestEase: number;
+  bellyEase: number;
+  bicepEase: number;
+  neckbandStretchFactor: number;
+  sleeveCapEasePercent: number;
+}
+
+export const FABRIC_PRESETS: FabricPresetDefinition[] = [
+  {
+    id: 'kulirka_lycra',
+    name: 'Кулирка с лайкрой (92/8)',
+    description: 'Эластичный трикотаж, рибана с лайкрой (К=0.82)',
+    chestEase: 80,
+    bellyEase: 80,
+    bicepEase: 50,
+    neckbandStretchFactor: 0.82,
+    sleeveCapEasePercent: 1.5,
+  },
+  {
+    id: 'kulirka_cotton',
+    name: 'Кулирка 100% ХБ',
+    description: 'Базовый хлопковый трикотаж, плотная рибана (К=0.85)',
+    chestEase: 100,
+    bellyEase: 100,
+    bicepEase: 60,
+    neckbandStretchFactor: 0.85,
+    sleeveCapEasePercent: 1.5,
+  },
+  {
+    id: 'footer_2thread',
+    name: 'Футер 2-нитка (петля)',
+    description: 'Плотное полотно для лонгслива/плотной футболки, кашкорсе (К=0.78)',
+    chestEase: 120,
+    bellyEase: 120,
+    bicepEase: 75,
+    neckbandStretchFactor: 0.78,
+    sleeveCapEasePercent: 1.8,
+  },
+  {
+    id: 'interlock',
+    name: 'Интерлок / мягкое джерси',
+    description: 'Мягкое двуластичное полотно, умеренная свобода (К=0.84)',
+    chestEase: 90,
+    bellyEase: 90,
+    bicepEase: 55,
+    neckbandStretchFactor: 0.84,
+    sleeveCapEasePercent: 1.2,
+  },
+];
+
 export const FIT_DEFAULT: TshirtFitOptions = {
   chestEase: 100,
   bellyEase: 100,
@@ -48,17 +107,22 @@ export const FIT_DEFAULT: TshirtFitOptions = {
   sleeveCapEasePercent: 1.5,
   seamAllowance: 10,
   hemAllowance: 25,
+  silhouetteMode: 'straight',
+  shoulderShiftForward: 0,
+  fabricPreset: 'custom',
 };
 
 /**
  * Персональные настройки посадки к MY_SIZE_PRESET:
- * Пг = 5.0 см (+100 мм на обхват), баланс переда из (ДтпII=53 − ДтсII=44) -> 35 мм.
+ * А-силуэт (71 см п/о по груди -> 80 см п/о по бедрам), Пг = 5.0 см (+100 мм), баланс переда 35 мм.
  */
 export const MY_SIZE_FIT: TshirtFitOptions = {
   ...FIT_DEFAULT,
   chestEase: 100,
   bellyEase: 100,
   frontHemDrop: 35,
+  silhouetteMode: 'a_line',
+  shoulderShiftForward: 0,
 };
 
 export const PRINT_DEFAULT: PrintOptions = {

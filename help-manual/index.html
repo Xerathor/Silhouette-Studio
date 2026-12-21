@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/png" href="./logo-ss.png" />
   <title>Справочник портного — Silhouette Studio (Мерки школы 90-х, Посадка и Припуски)</title>
   <style>
     :root {
@@ -538,6 +539,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
+        <img src="./logo-ss.png" alt="Silhouette Studio" style="width: 34px; height: 34px; border-radius: 8px; border: 1px solid #cbd5e1; object-fit: contain; background: #fffbf5;" />
         <span class="brand-badge">СПРАВОЧНИК</span>
         <span class="brand-title">Silhouette Studio — Руководство для портного</span>
       </div>
@@ -1263,7 +1265,7 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'silhouette-studio-mvp-state-v2';
+      const STORAGE_KEY = 'silhouette-studio-mvp-state-v3';
       const CALC_STORAGE_KEY = 'silhouette-studio-help-calc-v2';
 
       const ids = [
@@ -1503,7 +1505,7 @@
         }
 
         if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
-          window.location.href = '/';
+          window.location.href = '../';
         } else {
           alert(
             'Мерки рассчитаны! Если вы открыли этот файл напрямую с диска (file://), откройте справочник через кнопку «Справка (мерки 90-х)» внутри запущенной программы http://localhost:5173/ для автоматической передачи, либо перенесите числа из правой колонки.'

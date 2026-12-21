@@ -23,7 +23,9 @@ export function MetricsPanel({
 
   const skippedSheets = tileGrid.allTiles.length - tileGrid.printableTiles.length;
   const totalPdfPages = tileGrid.printableTiles.length + 1;
-  const halfFlatCm = metrics.fullGarmentWidthMm / 20;
+  const chestHalfCm = metrics.chestGarmentWidthMm / 20;
+  const hemHalfCm = metrics.hemGarmentWidthMm / 20;
+  const hasFlare = Math.abs(chestHalfCm - hemHalfCm) >= 0.2;
 
   return (
     <section className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 text-xs">
@@ -85,12 +87,22 @@ export function MetricsPanel({
         {/* Полуобхват готового изделия и бейка */}
         <div className="grid grid-cols-2 gap-1.5">
           <div className="rounded bg-white px-2.5 py-1.5 shadow-2xs">
-            <div className="text-[11px] text-slate-500">П/о изделия (под проймой)</div>
+            <div className="text-[11px] text-slate-500">
+              {hasFlare ? 'П/о грудь → низ' : 'П/о изделия (под проймой)'}
+            </div>
             <div className="font-mono font-semibold text-slate-900">
-              {halfFlatCm.toFixed(1)} см{' '}
-              <span className="text-[11px] font-normal text-slate-500">
-                ({(metrics.fullGarmentWidthMm / 2).toFixed(0)} мм)
-              </span>
+              {hasFlare ? (
+                <>
+                  {chestHalfCm.toFixed(1)} → {hemHalfCm.toFixed(1)} см
+                </>
+              ) : (
+                <>
+                  {chestHalfCm.toFixed(1)} см{' '}
+                  <span className="text-[11px] font-normal text-slate-500">
+                    ({(metrics.chestGarmentWidthMm / 2).toFixed(0)} мм)
+                  </span>
+                </>
+              )}
             </div>
           </div>
           <div className="rounded bg-white px-2.5 py-1.5 shadow-2xs">
