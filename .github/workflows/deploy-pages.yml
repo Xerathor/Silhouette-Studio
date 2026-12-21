@@ -1,4 +1,4 @@
-name: Deploy Silhouette Studio to GitHub Pages
+name: CI Tests & Build (and Manual GitHub Pages Deploy)
 
 on:
   push:
@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   build:
+    name: Vitest (47 tests) & Vite Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -36,12 +37,15 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Upload Pages artifact
+      - name: Upload Pages artifact (on manual deploy)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
 
   deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name == 'workflow_dispatch'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
