@@ -73,10 +73,30 @@ export interface PieceLabel {
 
 export type PatternPieceId = 'back' | 'front' | 'sleeve' | 'neckband' | string;
 
+export type RotationDeg = 0 | 90 | 180 | 270;
+
+export type HighlightZone =
+  | 'chest'
+  | 'waist'
+  | 'hip'
+  | 'neck'
+  | 'shoulder'
+  | 'armscye'
+  | 'backWidth'
+  | 'frontWidth'
+  | 'length'
+  | 'frontDrop'
+  | 'bicep'
+  | 'sleeveLength'
+  | 'seamAllowance'
+  | 'hemAllowance'
+  | null;
+
 export interface PatternPiece {
   id: PatternPieceId;
   name: string;
   origin: Point;
+  rotationDeg?: RotationDeg;
   seamContour: Contour;
   cutContour: Contour;
   notches: Notch[];
@@ -138,6 +158,7 @@ export interface PrintOptions {
   overlapMm: number;             // Полоса нахлеста для склейки (по умолчанию 0 или 10 мм)
   includeSeamAllowance: boolean;
   showA4Grid: boolean;
+  autoNest?: boolean;            // Плотная полигональная раскладка Auto-Nesting с поворотом деталей
 }
 
 export interface PatternMetrics {

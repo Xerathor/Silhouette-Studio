@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type {
   FabricPresetId,
+  HighlightZone,
   MeasurementInputMode,
   PatternMetrics,
   PrintOptions,
@@ -51,8 +52,50 @@ export interface SidebarProps {
   onDeleteProfile: (id: string) => void;
   onExportProfilesJson: () => void;
   onImportProfilesJson: (rawJson: string) => void;
+  onHighlightZone?: (zone: HighlightZone) => void;
   onDownloadPatternPdf: () => void;
   onDownloadCalibrationPdf: () => void;
+}
+
+const HighlightZoneContext = createContext<((zone: HighlightZone) => void) | undefined>(
+  undefined,
+);
+
+function inferZoneFromLabel(label: string): HighlightZone {
+  if (label.includes('Шс')) return 'backWidth';
+  if (label.includes('ШгII')) return 'frontWidth';
+  if (label.includes('груди') || label.includes('СгIII')) return 'chest';
+  if (label.includes('талии') || label.includes('животу') || label.includes('Ст ')) return 'waist';
+  if (label.includes('бедер') || label.includes('Сб ')) return 'hip';
+  if (
+    label.includes('шеи') ||
+    label.includes('Сш') ||
+    label.includes('горловины') ||
+    label.includes('Углубление переда') ||
+    label.includes('бейки') ||
+    label.includes('рибаны')
+  ) {
+    return 'neck';
+  }
+  if (
+    label.includes('плеч') ||
+    label.includes('Шп') ||
+    label.includes('Впк')
+  ) {
+    return 'shoulder';
+  }
+  if (label.includes('бицепс') || label.includes('Оп ')) return 'bicep';
+  if (label.includes('рукава') || label.includes('Др ')) return 'sleeveLength';
+  if (label.includes('проймы') || label.includes('Впрз') || label.includes('оката')) {
+    return 'armscye';
+  }
+  if (label.includes('Баланс переда') || label.includes('ДтпII')) return 'frontDrop';
+  if (label.includes('Длина изделия') || label.includes('Ди ') || label.includes('ДтсII')) {
+    return 'length';
+  }
+  if (label.includes('подгибку')) return 'hemAllowance';
+  if (label.includes('стачивание')) return 'seamAllowance';
+  return null;
 }
 
 interface NumericFieldProps {
@@ -80,6 +123,8 @@ function NumericField({
 }: NumericFieldProps) {
   const [draft, setDraft] = useState<string>(String(value));
   const [isFocused, setIsFocused] = useState(false);
+  const onHighlightZone = useContext(HighlightZoneContext);
+  const zone = inferZoneFromLabel(label);
 
   useEffect(() => {
     if (!isFocused) {
@@ -99,7 +144,13 @@ function NumericField({
   };
 
   return (
-    <div className="space-y-1">
+    <div
+      className="space-y-1 rounded px-1 py-0.5 transition hover:bg-amber-50/60"
+      onMouseEnter={() => zone && onHighlightZone?.(zone)}
+      onMouseLeave={() => {
+        if (!isFocused) onHighlightZone?.(null);
+      }}
+    >
       <div className="flex items-center justify-between gap-2">
         <label className="text-xs font-medium text-slate-700">{label}</label>
         <div className="flex items-center gap-1.5">
@@ -114,7 +165,10 @@ function NumericField({
             min={min}
             max={max}
             step={step}
-            onFocus={() => setIsFocused(true)}
+            onFocus={() => {
+              setIsFocused(true);
+              if (zone) onHighlightZone?.(zone);
+            }}
             onChange={(e) => {
               const nextStr = e.target.value;
               setDraft(nextStr);
@@ -125,6 +179,7 @@ function NumericField({
             }}
             onBlur={(e) => {
               setIsFocused(false);
+              onHighlightZone?.(null);
               commit(e.target.value);
             }}
             onKeyDown={(e) => {
@@ -210,6 +265,7 @@ export function Sidebar({
   onDeleteProfile,
   onExportProfilesJson,
   onImportProfilesJson,
+  onHighlightZone,
   onDownloadPatternPdf,
   onDownloadCalibrationPdf,
 }: SidebarProps) {
@@ -319,6 +375,10 @@ export function Sidebar({
     0,
     (fit.frontNeckDepth - fit.neckbandFinishedWidth) / 10,
   );
+  const frontDropFromBackCm = Math.max(
+    0,
+    (fit.frontNeckDepth - fit.backNeckDepth) / 10,
+  );
   const minComfortNeckMm = Math.max(520, measurements.neck + 80);
   const isNeckTooTight = metrics.totalNeckMm < minComfortNeckMm;
 
@@ -339,6 +399,7 @@ export function Sidebar({
   };
 
   return (
+    <HighlightZoneContext.Provider value={onHighlightZone}>
     <aside className="flex h-full w-[372px] shrink-0 flex-col border-r border-slate-200 bg-white">
       {/* Шапка с фирменным логотипом и главными кнопками действий */}
       <div className="border-b border-slate-200 p-3.5">
@@ -359,7 +420,7 @@ export function Sidebar({
             </div>
           </div>
           <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
-            v1.2
+            v1.3
           </span>
         </div>
 
@@ -639,9 +700,15 @@ export function Sidebar({
               </span>
             </div>
             <div className="mt-0.5 flex items-center justify-between text-[10.5px] opacity-90">
-              <span>Готовое окно (с бейкой {fit.neckbandFinishedWidth} мм):</span>
+              <span>Готовое окно (бейка {fit.neckbandFinishedWidth} мм):</span>
               <span className="font-mono font-medium">
-                шир. {finishedNeckWidthCm.toFixed(1)} см × глуб. {finishedFrontDepthCm.toFixed(1)} см
+                шир. {finishedNeckWidthCm.toFixed(1)} см
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center justify-between text-[10.5px] opacity-90">
+              <span>Глубина переда (готовая):</span>
+              <span className="font-mono font-medium">
+                от ВТП {finishedFrontDepthCm.toFixed(1)} см (от спинки {frontDropFromBackCm.toFixed(1)} см)
               </span>
             </div>
           </div>
@@ -1197,6 +1264,19 @@ export function Sidebar({
           />
 
           <div className="space-y-1.5 border-t border-slate-100 pt-2 text-xs text-slate-700">
+            <label className="flex cursor-pointer items-center gap-2 font-medium text-emerald-900">
+              <input
+                type="checkbox"
+                checked={Boolean(printOptions.autoNest)}
+                onChange={(e) =>
+                  onChangePrintOptions({
+                    ...printOptions,
+                    autoNest: e.target.checked,
+                  })
+                }
+              />
+              <span>Экономия бумаги A4 (Auto-Nesting)</span>
+            </label>
             <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
@@ -1248,5 +1328,6 @@ export function Sidebar({
         </CollapsibleSection>
       </div>
     </aside>
+    </HighlightZoneContext.Provider>
   );
 }

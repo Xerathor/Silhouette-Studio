@@ -128,9 +128,9 @@ export function draftBack(
   const sideSegment = buildBodySideSeamSegment(shared, 'back-side');
 
   // 5. Низ спинки (Hem_side -> CB_hem):
-  // прямая для прямого/приталенного стана; плавная лекальная дуга 90° при расклешении А-силуэта
+  // прямая для строго вертикального бокового шва; плавная лекальная дуга 90° при наклоне/изгибе бока
   const hemSegment: Segment =
-    shared.hemSideLiftMm <= 0.2
+    shared.hemSideLiftMm <= 0.2 && Math.abs(shared.hemStartTangent.y) <= 1e-3
       ? {
           kind: 'line',
           p0: { ...shared.hemSide },

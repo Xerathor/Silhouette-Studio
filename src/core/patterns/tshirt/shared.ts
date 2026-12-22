@@ -213,6 +213,18 @@ export function computeBodySharedParams(
     armscyeEndTangent = normalizeVec({ x: sideDir.y, y: -sideDir.x });
     // Касательная низа в Hem_side перпендикулярна наклонному боковому шву (90°)
     hemStartTangent = normalizeVec({ x: -sideDir.y, y: sideDir.x });
+  } else if (silhouetteMode === 'fitted') {
+    const spanY = hemSide.y - armSide.y;
+    const waistY = armSide.y + spanY * 0.38;
+    const c1: Point = { x: waistHalfBodyWidthMm, y: waistY };
+    const c2: Point = {
+      x: waistHalfBodyWidthMm * 0.35 + bottomHalfBodyWidthMm * 0.65,
+      y: armSide.y + spanY * 0.74,
+    };
+    const startDir = normalizeVec(subPoints(c1, armSide));
+    const endDir = normalizeVec(subPoints(hemSide, c2));
+    armscyeEndTangent = normalizeVec({ x: startDir.y, y: -startDir.x });
+    hemStartTangent = normalizeVec({ x: -endDir.y, y: endDir.x });
   }
 
   const chestGarmentWidthMm = halfBodyWidthMm * 4;

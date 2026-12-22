@@ -182,11 +182,32 @@ function drawPatternPieceOnTile(
     }
   }
 
-  // 5. Информационная бирка детали (компактный режим для узких деталей вроде бейки горловины)
-  const labelAnchor = worldToPage(piece.label.position);
-  const isCompactPiece = piece.boundingBox.height <= 65;
+  // 5. Информационная бирка детали (компактный режим для узких деталей вроде бейки горловины, в т.ч. при повороте 90°)
+  const isVerticalCompact =
+    piece.boundingBox.width <= 65 && piece.boundingBox.height > piece.boundingBox.width;
+  const isHorizontalCompact =
+    piece.boundingBox.height <= 65 && piece.boundingBox.width >= piece.boundingBox.height;
 
-  if (isCompactPiece) {
+  if (isVerticalCompact) {
+    const cx = worldToPage({
+      x: (piece.boundingBox.minX + piece.boundingBox.maxX) / 2 - 4,
+      y: piece.boundingBox.minY + 14,
+    });
+    const shortLines = [
+      'Бейка',
+      piece.label.size,
+      `${Math.round(piece.boundingBox.height)}×${Math.round(piece.boundingBox.width)}`,
+      'мм',
+    ];
+    shortLines.forEach((ln, idx) => {
+      drawTextMm(page, mapper, ln, cx.x - 4, cx.y + idx * 4.2, {
+        font: idx === 0 ? fonts.bold : fonts.regular,
+        sizePt: idx === 0 ? 7.2 : 6.2,
+        color: idx === 0 ? cutColor : markColor,
+      });
+    });
+  } else if (isHorizontalCompact) {
+    const labelAnchor = worldToPage(piece.label.position);
     drawTextMm(
       page,
       mapper,
@@ -212,6 +233,7 @@ function drawPatternPieceOnTile(
       },
     );
   } else {
+    const labelAnchor = worldToPage(piece.label.position);
     drawTextMm(page, mapper, piece.label.title, labelAnchor.x, labelAnchor.y, {
       font: fonts.bold,
       sizePt: 11,

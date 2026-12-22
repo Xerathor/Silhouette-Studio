@@ -72,6 +72,9 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
         typeof p.includeSeamAllowance === 'boolean' ? p.includeSeamAllowance : PRINT_DEFAULT.includeSeamAllowance,
       showA4Grid: typeof p.showA4Grid === 'boolean' ? p.showA4Grid : PRINT_DEFAULT.showA4Grid,
     };
+    if (typeof p.autoNest === 'boolean') {
+      printOptions.autoNest = p.autoNest;
+    }
 
     const preset = parsed.activePreset;
     const activePreset: ActivePreset =

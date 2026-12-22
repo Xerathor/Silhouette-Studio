@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { PatternViewport } from './components/PatternViewport';
+import { type GhostSnapshot, PatternViewport } from './components/PatternViewport';
 import { Sidebar, type ViewportLayers } from './components/Sidebar';
 import { packPatternPieces } from './core/layout/packer';
 import { generateTshirt } from './core/patterns/tshirt/generateTshirt';
 import { buildTileGrid } from './core/pdf/tiler';
 import type {
+  HighlightZone,
   PrintOptions,
   TshirtFitOptions,
   TshirtMeasurements,
@@ -101,6 +102,8 @@ export default function App() {
   const [isExportingCalibration, setIsExportingCalibration] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
+  const [highlightedZone, setHighlightedZone] = useState<HighlightZone>(null);
+  const [ghostSnapshot, setGhostSnapshot] = useState<GhostSnapshot | null>(null);
   const [profiles, setProfiles] = useState<SavedPatternProfile[]>(() => {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return [];
@@ -341,6 +344,7 @@ export default function App() {
         onDeleteProfile={handleDeleteProfile}
         onExportProfilesJson={handleExportProfilesJson}
         onImportProfilesJson={handleImportProfilesJson}
+        onHighlightZone={setHighlightedZone}
         onDownloadPatternPdf={handleDownloadPatternPdf}
         onDownloadCalibrationPdf={handleDownloadCalibrationPdf}
       />
@@ -352,10 +356,28 @@ export default function App() {
           </div>
         )}
         <PatternViewport
+          bundle={bundle}
           canvas={canvas}
           tileGrid={tileGrid}
           layers={layers}
+          autoNestEnabled={Boolean(printOptions.autoNest)}
+          highlightedZone={highlightedZone}
+          ghostSnapshot={ghostSnapshot}
           onToggleLayer={handleToggleLayer}
+          onToggleAutoNest={() =>
+            setPrintOptions((prev) => ({ ...prev, autoNest: !prev.autoNest }))
+          }
+          onCaptureGhost={() =>
+            setGhostSnapshot({
+              bundle,
+              printableSheets: tileGrid.printableTiles.length,
+              capturedAt: new Date().toLocaleTimeString('ru-RU', {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            })
+          }
+          onClearGhost={() => setGhostSnapshot(null)}
         />
       </main>
     </div>
