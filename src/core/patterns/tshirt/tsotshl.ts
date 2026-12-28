@@ -19,6 +19,7 @@ export interface TsotshlMeasurementsCm {
   vprz?: number; // Впрз — высота проймы сзади от ВТП (см, опционально)
   shs?: number;  // Шс — половина ширины спины между углами подмышек (см, опционально)
   shg2?: number; // ШгII — половина ширины груди между углами подмышек (см, опционально)
+  oz?: number;   // Оз — обхват запястья для длинного рукава с манжетой (см, опционально)
 }
 
 function round1(val: number): number {
@@ -117,6 +118,7 @@ export function measurementsMmToTsotshlCm(
     vprz: m.armscyeDepth !== undefined ? round1(m.armscyeDepth / 10) : undefined,
     shs: m.backHalfWidth !== undefined ? round1(m.backHalfWidth / 10) : undefined,
     shg2: m.chestHalfWidth !== undefined ? round1(m.chestHalfWidth / 10) : undefined,
+    oz: m.wrist !== undefined ? round1(m.wrist / 10) : undefined,
   };
 }
 
@@ -146,7 +148,7 @@ export function tsotshlCmToMeasurementsMm(
     shoulderSlope: shoulder.shoulderSlopeMm,
     garmentLength: clamp(Math.round(cm.di * 10), 500, 1050),
     bicep: clamp(Math.round(cm.op * 10), 260, 600),
-    sleeveLength: clamp(Math.round(cm.dr * 10), 150, 450),
+    sleeveLength: clamp(Math.round(cm.dr * 10), 150, 720),
     armscyeDepth:
       cm.vprz !== undefined && cm.vprz > 0
         ? clamp(Math.round(cm.vprz * 10), 180, 340)
@@ -158,6 +160,10 @@ export function tsotshlCmToMeasurementsMm(
     chestHalfWidth:
       cm.shg2 !== undefined && cm.shg2 > 0
         ? clamp(Math.round(cm.shg2 * 10), 130, 350)
+        : undefined,
+    wrist:
+      cm.oz !== undefined && cm.oz > 0
+        ? clamp(Math.round(cm.oz * 10), 130, 320)
         : undefined,
   };
 

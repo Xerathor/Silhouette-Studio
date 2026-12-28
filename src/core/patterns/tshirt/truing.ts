@@ -217,9 +217,13 @@ export function buildSeamTruingInspection(
   // --- УЗЕЛ 2: Боковой шов (Спинка + отраженная Полочка по линии Arm_side -> Hem_side) ---
   const backSide = findSeg(back.seamContour, 'back-side');
   const frontSide = findSeg(front.seamContour, 'front-side');
+  const frontSideUpper = front.seamContour.segments.find(
+    (s) => s.label === 'front-side-upper',
+  );
+  const frontTopSideSeg = frontSideUpper ?? frontSide;
 
   const sideAlign = buildReflectedSeamAlignment(
-    segmentStartPoint(frontSide),
+    segmentStartPoint(frontTopSideSeg),
     segmentEndPoint(frontSide),
     segmentStartPoint(backSide),
     segmentEndPoint(backSide),
@@ -243,8 +247,8 @@ export function buildSeamTruingInspection(
   // В точке Arm_side проверяем угол переката по верхнему касательному направлению бокового шва
   const backSideStartPt = segmentStartPoint(backSide);
   const backSideStartDir = segmentStartTangent(backSide);
-  const frontSideStartPt = segmentStartPoint(frontSide);
-  const frontSideStartDir = segmentStartTangent(frontSide);
+  const frontSideStartPt = segmentStartPoint(frontTopSideSeg);
+  const frontSideStartDir = segmentStartTangent(frontTopSideSeg);
 
   const underarmLocalAlign = buildReflectedSeamAlignment(
     frontSideStartPt,
@@ -303,6 +307,9 @@ export function buildSeamTruingInspection(
     computeContourBoundingBox(sideFrontContour),
   );
 
+  const sewnFrontSideLen =
+    (frontSideUpper ? segmentLength(frontSideUpper) : 0) + segmentLength(frontSide);
+
   const sideGroup: TruingAssemblyGroup = {
     id: 'side',
     title: '2. Сопряжение по боковому шву',
@@ -316,7 +323,7 @@ export function buildSeamTruingInspection(
       ty: 0,
     }),
     sharedSeamEnd: segmentEndPoint(bBackSide),
-    seamDiffMm: Math.abs(segmentLength(backSide) - segmentLength(frontSide)),
+    seamDiffMm: Math.abs(segmentLength(backSide) - sewnFrontSideLen),
     junctions: [
       {
         id: 'underarm',

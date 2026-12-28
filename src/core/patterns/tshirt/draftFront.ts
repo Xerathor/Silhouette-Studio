@@ -1,6 +1,7 @@
 import type {
   Contour,
   CubicBezierSegment,
+  InternalMarking,
   LineSegment,
   Notch,
   PatternPiece,
@@ -13,9 +14,20 @@ import {
   computeContourBoundingBox,
   cubicLength,
   pointOnChainFromEnd,
+  pointOnSegmentAtArcDistance,
+  segmentEndPoint,
   segmentLength,
+  segmentStartPoint,
 } from '../../geometry/bezier';
-import { addPoints, clamp, scalePoint, subPoints } from '../../geometry/math';
+import { applySegmentOverride } from '../../geometry/curveOverrides';
+import { splitSegmentBetween } from '../../geometry/measureTools';
+import {
+  addPoints,
+  clamp,
+  normalizeVec,
+  scalePoint,
+  subPoints,
+} from '../../geometry/math';
 import { buildOffsetContour, projectNotchToCutContour } from '../../geometry/offset';
 import { buildBodySideSeamSegment, type BodySharedParams } from './shared';
 
@@ -46,40 +58,71 @@ export function draftFront(
 
   const hps = shared.frontHps;
   const sp = shared.frontSp;
+  const neckShape = fit.necklineShape ?? 'crew';
+  const isBoat = neckShape === 'boat';
+  const isVNeck = neckShape === 'v_neck';
+
+  const effectiveBackDepth = isBoat
+    ? Math.min(fit.backNeckDepth, 22)
+    : fit.backNeckDepth;
+  const targetFrontDepth = isBoat
+    ? Math.min(fit.frontNeckDepth, 58)
+    : fit.frontNeckDepth;
 
   const rawFrontNeckDepth = clamp(
-    fit.frontNeckDepth,
-    Math.max(25, fit.backNeckDepth + 15),
+    targetFrontDepth,
+    Math.max(20, effectiveBackDepth + 12),
     shared.armscyeDepthMm * 0.85,
   );
   const cfNeckY = clamp(
     hps.y + rawFrontNeckDepth,
-    hps.y + 30,
+    hps.y + 24,
     shared.armscyeDepthMm * 0.92,
   );
-  const effectiveFrontNeckDrop = Math.max(25, cfNeckY - hps.y);
+  const effectiveFrontNeckDrop = Math.max(20, cfNeckY - hps.y);
 
+  const bustDartMm = clamp(fit.bustDartDepthMm ?? 0, 0, 60);
+  const hasBustDart = bustDartMm >= 4;
+  const baseSideVec = subPoints(shared.hemSide, shared.armSide);
+  const baseSideUnit = normalizeVec(baseSideVec);
+  // При наличии нагрудной вытачки из бокового шва опускаем низ полочки на величину раствора вытачки,
+  // чтобы после стачивания вытачки длина бокового шва полочки совпала со спинкой с точностью 0.00 мм!
+  const dartDropShift = hasBustDart
+    ? scalePoint(baseSideUnit, bustDartMm)
+    : { x: 0, y: 0 };
+
+  const frontHemSide: Point = addPoints(shared.hemSide, dartDropShift);
   const cfNeck: Point = { x: 0, y: cfNeckY };
-  const cfHemY = shared.garmentLengthMm + shared.frontHemDropMm;
+  const cfHemY = shared.garmentLengthMm + shared.frontHemDropMm + dartDropShift.y;
   const cfHem: Point = { x: 0, y: cfHemY };
 
-  // 1. Горловина переда (CF_neck -> HPS): 90° к сгибу и 90° к плечевому шву в точке HPS
-  const neckC1: Point = {
-    x: hps.x * 0.55,
-    y: cfNeckY,
-  };
-  const neckHandle2Len = Math.min(effectiveFrontNeckDrop * 0.56, hps.x * 0.62);
+  // 1. Горловина переда (CF_neck -> HPS): круглая (90°), лодочка (широкая 90°) или V-образная (анатомический мысик)
+  const neckC1: Point = isVNeck
+    ? {
+        x: hps.x * 0.35,
+        y: cfNeckY - effectiveFrontNeckDrop * 0.32,
+      }
+    : {
+        x: hps.x * (isBoat ? 0.68 : 0.55),
+        y: cfNeckY,
+      };
+  const neckHandle2Len = isVNeck
+    ? Math.min(effectiveFrontNeckDrop * 0.28, hps.x * 0.25)
+    : Math.min(effectiveFrontNeckDrop * 0.56, hps.x * 0.62);
   const neckC2: Point = addPoints(hps, scalePoint(shared.shoulderDownPerp, neckHandle2Len));
 
-  const neckSegment: CubicBezierSegment = {
-    kind: 'cubic',
-    p0: cfNeck,
-    c1: neckC1,
-    c2: neckC2,
-    p3: { ...hps },
-    edgeType: 'seam',
-    label: 'front-neck',
-  };
+  const neckSegment: CubicBezierSegment = applySegmentOverride(
+    {
+      kind: 'cubic',
+      p0: cfNeck,
+      c1: neckC1,
+      c2: neckC2,
+      p3: { ...hps },
+      edgeType: 'seam',
+      label: 'front-neck',
+    },
+    fit.curveOverrides,
+  );
 
   // 2. Плечевой шов (длина строго равна плечевому шву спинки)
   const shoulderSegment: LineSegment = {
@@ -119,35 +162,156 @@ export function draftFront(
     scalePoint(shared.armscyeEndTangent, armL2),
   );
 
-  const armscyeSegment: CubicBezierSegment = {
-    kind: 'cubic',
-    p0: { ...sp },
-    c1: armC1,
-    c2: armC2,
-    p3: { ...shared.armSide },
-    edgeType: 'seam',
-    label: 'front-armscye',
-  };
+  const armscyeSegment: CubicBezierSegment = applySegmentOverride(
+    {
+      kind: 'cubic',
+      p0: { ...sp },
+      c1: armC1,
+      c2: armC2,
+      p3: { ...shared.armSide },
+      edgeType: 'seam',
+      label: 'front-armscye',
+    },
+    fit.curveOverrides,
+  );
 
-  // 4. Боковой шов (идентичен спинке -> строгое равенство длин)
-  const sideSegment = buildBodySideSeamSegment(shared, 'front-side');
+  // 4. Боковой шов (идентичен спинке -> строгое равенство длин даже при ручной правке Безье или нагрудной вытачке)
+  const rawSideSegment = buildBodySideSeamSegment(shared, 'front-side');
+  const baseSideSegment: Segment =
+    rawSideSegment.kind === 'cubic'
+      ? applySegmentOverride(rawSideSegment, fit.curveOverrides)
+      : rawSideSegment;
+
+  const internalPaths: InternalMarking[] = [];
+  let sideContourSegments: Segment[] = [baseSideSegment];
+  let primarySideSegment: Segment = baseSideSegment;
+  let sewnSideLengthMm = segmentLength(baseSideSegment);
+  let dartNotchPoints: Array<{ pt: Point; normal: Point; id: string; label: string }> = [];
+
+  if (hasBustDart) {
+    // Размещаем раствор нагрудной вытачки на 62 мм ниже подмышки с небольшим выступом «домика» наружу (+4 мм).
+    // Точно разрезаем базовый сегмент бокового шва (прямую или S-кривую Безье приталенного силуэта)
+    // и сдвигаем нижнюю часть на dartDropShift, чтобы суммарная длина бокового шва после стачивания
+    // вытачки и углы 90° у подмышки и низа сохранялись идеально во всех 3 силуэтах!
+    const upperOffsetMm = clamp(62, 25, segmentLength(baseSideSegment) * 0.45);
+    const splitSample = pointOnSegmentAtArcDistance(baseSideSegment, upperOffsetMm);
+    const rawUpper = splitSegmentBetween(baseSideSegment, 0, splitSample.t);
+    const rawLower = splitSegmentBetween(baseSideSegment, splitSample.t, 1);
+
+    if (rawUpper && rawLower) {
+      const upperLeg: Segment = { ...rawUpper, label: 'front-side-upper' };
+      const shiftedLower: Segment =
+        rawLower.kind === 'line'
+          ? {
+              ...rawLower,
+              p0: addPoints(rawLower.p0, dartDropShift),
+              p1: addPoints(rawLower.p1, dartDropShift),
+              label: 'front-side',
+            }
+          : {
+              ...rawLower,
+              p0: addPoints(rawLower.p0, dartDropShift),
+              c1: addPoints(rawLower.c1, dartDropShift),
+              c2: addPoints(rawLower.c2, dartDropShift),
+              p3: addPoints(rawLower.p3, dartDropShift),
+              label: 'front-side',
+            };
+
+      const dartTopPt = segmentEndPoint(upperLeg);
+      const dartBotPt = segmentStartPoint(shiftedLower);
+      const dartSpanDir = normalizeVec(subPoints(dartBotPt, dartTopPt));
+      const sideOutward = normalizeVec({ x: dartSpanDir.y, y: -dartSpanDir.x });
+      const sideInward = { x: -sideOutward.x, y: -sideOutward.y };
+      const dartMidPt = addPoints(
+        addPoints(dartTopPt, scalePoint(dartDropShift, 0.5)),
+        scalePoint(sideOutward, 4),
+      );
+      const bustApex: Point = {
+        x: Math.round(clamp(shared.halfBodyWidthMm * 0.34, 85, 130)),
+        y: Math.round(dartTopPt.y + bustDartMm * 0.35),
+      };
+
+      const roofTop: LineSegment = {
+        kind: 'line',
+        p0: dartTopPt,
+        p1: dartMidPt,
+        edgeType: 'seam',
+        label: 'front-dart-roof-1',
+      };
+      const roofBot: LineSegment = {
+        kind: 'line',
+        p0: dartMidPt,
+        p1: dartBotPt,
+        edgeType: 'seam',
+        label: 'front-dart-roof-2',
+      };
+
+      sideContourSegments = [upperLeg, roofTop, roofBot, shiftedLower];
+      primarySideSegment = shiftedLower;
+      sewnSideLengthMm = segmentLength(upperLeg) + segmentLength(shiftedLower);
+
+      dartNotchPoints = [
+        {
+          pt: dartTopPt,
+          normal: sideInward,
+          id: 'front-dart-top',
+          label: 'Вытачка верх',
+        },
+        {
+          pt: dartBotPt,
+          normal: sideInward,
+          id: 'front-dart-bot',
+          label: 'Вытачка низ',
+        },
+      ];
+
+      internalPaths.push({
+        id: 'front-bust-dart',
+        dashed: false,
+        label: `Вытачка ${bustDartMm} мм`,
+        labelPos: {
+          x: (bustApex.x + dartTopPt.x) * 0.5,
+          y: bustApex.y - 6,
+        },
+        contour: {
+          closed: false,
+          segments: [
+            {
+              kind: 'line',
+              p0: dartTopPt,
+              p1: bustApex,
+              edgeType: 'seam',
+            },
+            {
+              kind: 'line',
+              p0: bustApex,
+              p1: dartBotPt,
+              edgeType: 'seam',
+            },
+          ],
+        },
+      });
+    }
+  }
 
   // 5. Низ полочки (Hem_side -> CF_hem): 90° к боковому шву и 90° к сгибу
-  const totalHemDrop = cfHemY - shared.hemSide.y;
-  const hemSegment: Segment =
-    Math.abs(totalHemDrop) <= 1e-6 && shared.hemSideLiftMm <= 0.2
+  const totalHemDrop = cfHemY - frontHemSide.y;
+  const rawHemSegment: Segment =
+    Math.abs(totalHemDrop) <= 1e-6 &&
+    shared.hemSideLiftMm <= 0.2 &&
+    Math.abs(shared.hemStartTangent.y) <= 1e-3
       ? {
           kind: 'line',
-          p0: { ...shared.hemSide },
+          p0: { ...frontHemSide },
           p1: cfHem,
           edgeType: 'hem',
           label: 'front-hem',
         }
       : {
           kind: 'cubic',
-          p0: { ...shared.hemSide },
+          p0: { ...frontHemSide },
           c1: addPoints(
-            shared.hemSide,
+            frontHemSide,
             scalePoint(shared.hemStartTangent, shared.bottomHalfBodyWidthMm * 0.42),
           ),
           c2: { x: shared.bottomHalfBodyWidthMm * 0.42, y: cfHemY },
@@ -155,6 +319,10 @@ export function draftFront(
           edgeType: 'hem',
           label: 'front-hem',
         };
+  const hemSegment: Segment =
+    rawHemSegment.kind === 'cubic'
+      ? applySegmentOverride(rawHemSegment, fit.curveOverrides)
+      : rawHemSegment;
 
   // 6. Центр переда — сгиб (CF_hem -> CF_neck, припуск = 0 мм)
   const foldSegment: LineSegment = {
@@ -171,7 +339,7 @@ export function draftFront(
       neckSegment,
       shoulderSegment,
       armscyeSegment,
-      sideSegment,
+      ...sideContourSegments,
       hemSegment,
       foldSegment,
     ],
@@ -202,6 +370,62 @@ export function draftFront(
     ),
   ];
 
+  for (const dn of dartNotchPoints) {
+    notches.push(
+      projectNotchToCutContour(
+        {
+          id: dn.id,
+          seamPoint: dn.pt,
+          inwardNormal: dn.normal,
+          lengthMm: 5.5,
+          label: dn.label,
+        },
+        cutContour,
+        fit.seamAllowance,
+      ),
+    );
+  }
+
+  // Опциональный боковой разрез внизу полочки
+  const sideSlitMm = clamp(fit.sideSlitHeightMm ?? 0, 0, 160);
+  if (sideSlitMm >= 10) {
+    const slitSample = pointOnChainFromEnd([primarySideSegment], sideSlitMm);
+    notches.push(
+      projectNotchToCutContour(
+        {
+          id: 'front-side-slit',
+          seamPoint: slitSample.point,
+          inwardNormal: slitSample.inwardNormal,
+          lengthMm: 6,
+          arcDistanceMm: sideSlitMm,
+          label: `Разрез ${sideSlitMm} мм`,
+        },
+        cutContour,
+        fit.seamAllowance,
+      ),
+    );
+    internalPaths.push({
+      id: 'front-slit-facing',
+      dashed: true,
+      label: `Разрез ${sideSlitMm}`,
+      labelPos: {
+        x: slitSample.point.x - 24,
+        y: (slitSample.point.y + frontHemSide.y) * 0.5,
+      },
+      contour: {
+        closed: false,
+        segments: [
+          {
+            kind: 'line',
+            p0: { x: slitSample.point.x - 12, y: slitSample.point.y },
+            p1: { x: frontHemSide.x - 12, y: frontHemSide.y },
+            edgeType: 'seam',
+          },
+        ],
+      },
+    });
+  }
+
   const grainX = shared.halfBodyWidthMm * 0.28;
   const grainTopY = Math.max(cfNeckY + 95, shared.armscyeDepthMm * 0.78);
   const grainBottomY = Math.max(grainTopY + 140, shared.garmentLengthMm - 110);
@@ -224,6 +448,7 @@ export function draftFront(
       inwardNormal: { x: 1, y: 0 },
       label: 'СГИБ ТКАНИ (ПРИПУСК 0 ММ)',
     },
+    internalPaths: internalPaths.length > 0 ? internalPaths : undefined,
     label: {
       position: {
         x: shared.halfBodyWidthMm * 0.36,
@@ -244,11 +469,11 @@ export function draftFront(
     neckSegment,
     shoulderSegment,
     armscyeSegment,
-    sideSegment,
+    sideSegment: primarySideSegment,
     hemSegment,
     neckLengthMm: cubicLength(neckSegment),
     shoulderLengthMm: segmentLength(shoulderSegment),
     armscyeLengthMm: armscyeLen,
-    sideLengthMm: segmentLength(sideSegment),
+    sideLengthMm: sewnSideLengthMm,
   };
 }

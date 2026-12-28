@@ -14,6 +14,7 @@ import {
   pointOnChainFromStart,
   segmentsChainLength,
 } from '../../geometry/bezier';
+import { applySegmentOverride } from '../../geometry/curveOverrides';
 import {
   addPoints,
   clamp,
@@ -269,16 +270,55 @@ export function draftSleeve(
 
   const bicepWidthMm = Math.max(240, measurements.bicep + fit.bicepEase);
   const halfBicepMm = bicepWidthMm / 2;
-  const taperPerSideMm = clamp(bicepWidthMm * 0.025, 10, 15);
+
+  const sleeveStyle = fit.sleeveStyle ?? 'short';
+  const wristMm = clamp(measurements.wrist ?? 190, 130, 320);
+
+  let targetSleeveLengthMm = measurements.sleeveLength;
+  let taperPerSideMm = clamp(bicepWidthMm * 0.025, 10, 15);
+
+  if (sleeveStyle === 'three_quarter') {
+    targetSleeveLengthMm =
+      measurements.sleeveLength >= 380
+        ? measurements.sleeveLength
+        : Math.round(clamp(measurements.garmentLength * 0.56, 410, 490));
+    const forearmFullMm = clamp(
+      wristMm * 1.35 + fit.bicepEase * 0.65,
+      220,
+      bicepWidthMm - 20,
+    );
+    taperPerSideMm = Math.max(10, (bicepWidthMm - forearmFullMm) * 0.5);
+  } else if (sleeveStyle === 'long_cuff') {
+    const cuffH = clamp(fit.cuffFinishedHeight ?? 55, 25, 110);
+    const fullLongArmMm =
+      measurements.sleeveLength >= 500
+        ? measurements.sleeveLength
+        : Math.round(clamp(measurements.garmentLength * 0.78, 570, 660));
+    targetSleeveLengthMm = Math.max(260, fullLongArmMm - cuffH);
+    const cuffJoinFullMm = clamp(wristMm + 44, 180, bicepWidthMm - 24);
+    taperPerSideMm = Math.max(12, (bicepWidthMm - cuffJoinFullMm) * 0.5);
+  }
 
   const solved = solveSleeveCapHeight({
     halfBicepMm,
     capTargetMm,
-    sleeveLengthMm: measurements.sleeveLength,
+    sleeveLengthMm: targetSleeveLengthMm,
     taperPerSideMm,
   });
 
-  const { curves, capHeightMm } = solved;
+  const { capHeightMm } = solved;
+  const frontUpper = applySegmentOverride(solved.curves.frontUpper, fit.curveOverrides);
+  const frontLower = applySegmentOverride(solved.curves.frontLower, fit.curveOverrides);
+  const backLower = applySegmentOverride(solved.curves.backLower, fit.curveOverrides);
+  const backUpper = applySegmentOverride(solved.curves.backUpper, fit.curveOverrides);
+  const curves: SleeveCapCurves = {
+    ...solved.curves,
+    frontUpper,
+    frontLower,
+    backLower,
+    backUpper,
+    capLengthMm: segmentsChainLength([frontUpper, frontLower, backLower, backUpper]),
+  };
 
   const frontUnderarmSegment: LineSegment = {
     kind: 'line',
@@ -292,7 +332,7 @@ export function draftSleeve(
     kind: 'line',
     p0: { ...curves.hemFront },
     p1: { ...curves.hemBack },
-    edgeType: 'hem',
+    edgeType: sleeveStyle === 'long_cuff' ? 'seam' : 'hem',
     label: 'sleeve-hem',
   };
 
@@ -404,10 +444,18 @@ export function draftSleeve(
         x: 22,
         y: capHeightMm + Math.max(20, (effectiveBottomY - capHeightMm) * 0.28),
       },
-      title: 'Втачной рукав',
+      title:
+        sleeveStyle === 'long_cuff'
+          ? 'Длинный рукав (под манжету)'
+          : sleeveStyle === 'three_quarter'
+            ? 'Втачной рукав 3/4'
+            : 'Втачной рукав',
       size: sizeLabel,
       cutQuantity: 'Кроить: 2 дет. зеркально',
-      allowanceInfo: `Припуски: швы ${fit.seamAllowance} мм, низ ${fit.hemAllowance} мм`,
+      allowanceInfo:
+        sleeveStyle === 'long_cuff'
+          ? `Припуски: все срезы ${fit.seamAllowance} мм (низ под манжету)`
+          : `Припуски: швы ${fit.seamAllowance} мм, низ ${fit.hemAllowance} мм`,
       generatedDate,
     },
     boundingBox: computeContourBoundingBox(seamContour),

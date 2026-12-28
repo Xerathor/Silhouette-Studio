@@ -109,6 +109,26 @@ function drawPatternPieceOnTile(
     });
   }
 
+  // 2.5. Внутренние конструктивные линии (нагрудная вытачка, место накладного кармана, сгиб манжеты, разрез)
+  if (piece.internalPaths && piece.internalPaths.length > 0) {
+    const internalColor: RgbColorTuple = { r: 0.25, g: 0.22, b: 0.62 };
+    for (const mk of piece.internalPaths) {
+      drawContourMm(page, mapper, mk.contour, worldToPage, {
+        widthMm: 0.28,
+        color: internalColor,
+        dashMm: mk.dashed ? [2.2, 1.5] : undefined,
+      });
+      if (mk.label && mk.labelPos) {
+        const pt = worldToPage(mk.labelPos);
+        drawTextMm(page, mapper, mk.label, pt.x - 10, pt.y, {
+          font: fonts.bold,
+          sizePt: 6.6,
+          color: internalColor,
+        });
+      }
+    }
+  }
+
   // 3. Линия долевой нити (вертикальная стрелка с наконечниками на обоих концах + ДОЛЕВАЯ)
   const gStart = worldToPage(piece.grainline.start);
   const gEnd = worldToPage(piece.grainline.end);

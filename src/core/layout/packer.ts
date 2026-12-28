@@ -554,6 +554,17 @@ function buildValetCandidates(
   const fineNecks = ([0, 90] as const).map((r) =>
     rasterFine(rotatePatternPiece(neckOrig, r)),
   );
+  const extraSmallRasters = pieces
+    .filter(
+      (p) =>
+        p.id !== 'front' &&
+        p.id !== 'back' &&
+        p.id !== 'sleeve' &&
+        p.id !== 'neckband',
+    )
+    .map((p) => rasterFine(p));
+  const needsSixRows =
+    extraSmallRasters.length > 0 || sleeveOrig.boundingBox.height >= 390;
 
   for (const pair of pairs) {
     const leftProf = buildHorizProfile(pair.left);
@@ -604,7 +615,7 @@ function buildValetCandidates(
       };
 
       const maxW = fourColMaxW;
-      const maxH = tileH + 4 * stepY - 1;
+      const maxH = tileH + (needsSixRows ? 5 : 4) * stepY - 1;
       const gridCols = Math.floor(maxW / VCELL);
       const gridRows = Math.floor(maxH / VCELL);
       const forbidden = new Uint8Array(gridRows * gridCols);
@@ -661,7 +672,7 @@ function buildValetCandidates(
             let maxY = Math.max(leftY + leftProf.box.height, rightY + rightProf.box.height);
             let ok = true;
 
-            for (const variant of pairOrder) {
+            for (const variant of [...pairOrder, ...extraSmallRasters]) {
               if (variant.cols > gridCols || variant.rows > gridRows) {
                 ok = false;
                 break;
@@ -829,7 +840,11 @@ function packPatternPiecesAutoNested(
       return;
     }
     const rots =
-      pieces.length <= 4 ? variantCache[idx].rots : variantCache[idx].rots.slice(0, 2);
+      pieces.length <= 4
+        ? variantCache[idx].rots
+        : idx < 4
+          ? variantCache[idx].rots.slice(0, 2)
+          : [0 as RotationDeg];
     for (const r of rots) {
       current.push(r);
       buildTuples(idx + 1, current);
@@ -848,7 +863,9 @@ function packPatternPiecesAutoNested(
     { cols: 5, rows: 4 },
     { cols: 4, rows: 5 },
     { cols: 3, rows: 6 },
+    { cols: 4, rows: 6 },
     { cols: 5, rows: 5 },
+    { cols: 5, rows: 6 },
   ];
 
   interface RawCandidate {

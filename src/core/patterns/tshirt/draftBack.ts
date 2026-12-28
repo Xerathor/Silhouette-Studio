@@ -1,6 +1,7 @@
 import type {
   Contour,
   CubicBezierSegment,
+  InternalMarking,
   LineSegment,
   Notch,
   PatternPiece,
@@ -15,6 +16,7 @@ import {
   pointOnChainFromEnd,
   segmentLength,
 } from '../../geometry/bezier';
+import { applySegmentOverride } from '../../geometry/curveOverrides';
 import { addPoints, clamp, scalePoint, subPoints } from '../../geometry/math';
 import { buildOffsetContour, projectNotchToCutContour } from '../../geometry/offset';
 import { buildBodySideSeamSegment, type BodySharedParams } from './shared';
@@ -46,8 +48,13 @@ export function draftBack(
 
   const hps = shared.backHps;
   const sp = shared.backSp;
+  const isBoat = fit.necklineShape === 'boat';
 
-  const rawBackNeckDepth = clamp(fit.backNeckDepth, 10, shared.armscyeDepthMm * 0.45);
+  const rawBackNeckDepth = clamp(
+    isBoat ? Math.min(fit.backNeckDepth, 22) : fit.backNeckDepth,
+    8,
+    shared.armscyeDepthMm * 0.45,
+  );
   // При смещении плеча вперед (hps.y < 0) росток на сгибе поднимается синхронно, сохраняя глубину выреза
   const cbNeckY = Math.max(4, hps.y + rawBackNeckDepth);
   const effectiveBackNeckDrop = Math.max(8, cbNeckY - hps.y);
@@ -57,21 +64,24 @@ export function draftBack(
 
   // 1. Горловина спинки (CB_neck -> HPS): 90° к сгибу и 90° к плечу в точке HPS
   const neckC1: Point = {
-    x: hps.x * 0.55,
+    x: hps.x * (isBoat ? 0.68 : 0.55),
     y: cbNeckY,
   };
   const neckHandle2Len = Math.min(effectiveBackNeckDrop * 0.68, hps.x * 0.38);
   const neckC2: Point = addPoints(hps, scalePoint(shared.shoulderDownPerp, neckHandle2Len));
 
-  const neckSegment: CubicBezierSegment = {
-    kind: 'cubic',
-    p0: cbNeck,
-    c1: neckC1,
-    c2: neckC2,
-    p3: { ...hps },
-    edgeType: 'seam',
-    label: 'back-neck',
-  };
+  const neckSegment: CubicBezierSegment = applySegmentOverride(
+    {
+      kind: 'cubic',
+      p0: cbNeck,
+      c1: neckC1,
+      c2: neckC2,
+      p3: { ...hps },
+      edgeType: 'seam',
+      label: 'back-neck',
+    },
+    fit.curveOverrides,
+  );
 
   // 2. Плечевой шов (HPS -> SP)
   const shoulderSegment: LineSegment = {
@@ -114,22 +124,29 @@ export function draftBack(
     scalePoint(shared.armscyeEndTangent, armL2),
   );
 
-  const armscyeSegment: CubicBezierSegment = {
-    kind: 'cubic',
-    p0: { ...sp },
-    c1: armC1,
-    c2: armC2,
-    p3: { ...shared.armSide },
-    edgeType: 'seam',
-    label: 'back-armscye',
-  };
+  const armscyeSegment: CubicBezierSegment = applySegmentOverride(
+    {
+      kind: 'cubic',
+      p0: { ...sp },
+      c1: armC1,
+      c2: armC2,
+      p3: { ...shared.armSide },
+      edgeType: 'seam',
+      label: 'back-armscye',
+    },
+    fit.curveOverrides,
+  );
 
   // 4. Боковой шов (Arm_side -> Hem_side)
-  const sideSegment = buildBodySideSeamSegment(shared, 'back-side');
+  const rawSideSegment = buildBodySideSeamSegment(shared, 'back-side');
+  const sideSegment: Segment =
+    rawSideSegment.kind === 'cubic'
+      ? applySegmentOverride(rawSideSegment, fit.curveOverrides)
+      : rawSideSegment;
 
   // 5. Низ спинки (Hem_side -> CB_hem):
   // прямая для строго вертикального бокового шва; плавная лекальная дуга 90° при наклоне/изгибе бока
-  const hemSegment: Segment =
+  const rawHemSegment: Segment =
     shared.hemSideLiftMm <= 0.2 && Math.abs(shared.hemStartTangent.y) <= 1e-3
       ? {
           kind: 'line',
@@ -150,6 +167,10 @@ export function draftBack(
           edgeType: 'hem',
           label: 'back-hem',
         };
+  const hemSegment: Segment =
+    rawHemSegment.kind === 'cubic'
+      ? applySegmentOverride(rawHemSegment, fit.curveOverrides)
+      : rawHemSegment;
 
   // 6. Центр спинки — сгиб (CB_hem -> CB_neck, припуск = 0 мм)
   const foldSegment: LineSegment = {
@@ -212,6 +233,47 @@ export function draftBack(
     ),
   ];
 
+  // Опциональный боковой разрез внизу (Этап 8.3)
+  const sideSlitMm = clamp(fit.sideSlitHeightMm ?? 0, 0, 160);
+  const internalPaths: InternalMarking[] = [];
+  if (sideSlitMm >= 10) {
+    const slitSample = pointOnChainFromEnd([sideSegment], sideSlitMm);
+    notches.push(
+      projectNotchToCutContour(
+        {
+          id: 'back-side-slit',
+          seamPoint: slitSample.point,
+          inwardNormal: slitSample.inwardNormal,
+          lengthMm: 6,
+          arcDistanceMm: sideSlitMm,
+          label: `Разрез ${sideSlitMm} мм`,
+        },
+        cutContour,
+        fit.seamAllowance,
+      ),
+    );
+    internalPaths.push({
+      id: 'back-slit-facing',
+      dashed: true,
+      label: `Разрез ${sideSlitMm}`,
+      labelPos: {
+        x: slitSample.point.x - 24,
+        y: (slitSample.point.y + shared.hemSide.y) * 0.5,
+      },
+      contour: {
+        closed: false,
+        segments: [
+          {
+            kind: 'line',
+            p0: { x: slitSample.point.x - 12, y: slitSample.point.y },
+            p1: { x: shared.hemSide.x - 12, y: shared.hemSide.y },
+            edgeType: 'seam',
+          },
+        ],
+      },
+    });
+  }
+
   const grainX = shared.halfBodyWidthMm * 0.28;
   const grainTopY = Math.max(cbNeckY + 110, shared.armscyeDepthMm * 0.75);
   const grainBottomY = Math.max(grainTopY + 140, shared.garmentLengthMm - 110);
@@ -234,6 +296,7 @@ export function draftBack(
       inwardNormal: { x: 1, y: 0 },
       label: 'СГИБ ТКАНИ (ПРИПУСК 0 ММ)',
     },
+    internalPaths: internalPaths.length > 0 ? internalPaths : undefined,
     label: {
       position: {
         x: shared.halfBodyWidthMm * 0.36,

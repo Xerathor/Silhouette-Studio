@@ -128,7 +128,13 @@ export function rotatePatternPiece(
   }
 
   const prevRot = piece.rotationDeg ?? 0;
-  const nextRot = (((prevRot + angleDeg) % 360) as RotationDeg);
+  const nextRot = ((prevRot + angleDeg) % 360) as RotationDeg;
+
+  const internalPaths = piece.internalPaths?.map((mk) => ({
+    ...mk,
+    contour: transformContour(mk.contour, finalTr),
+    labelPos: mk.labelPos ? applyTransformToPoint(mk.labelPos, finalTr) : undefined,
+  }));
 
   return {
     ...piece,
@@ -138,6 +144,7 @@ export function rotatePatternPiece(
     notches,
     grainline,
     foldLine,
+    internalPaths,
     label: {
       ...piece.label,
       position: applyTransformToPoint(piece.label.position, finalTr),

@@ -3,13 +3,16 @@ import type {
   FabricPresetId,
   HighlightZone,
   MeasurementInputMode,
+  NecklineShape,
   PatternMetrics,
   PrintOptions,
   SilhouetteMode,
+  SleeveStyle,
   TileGrid,
   TshirtFitOptions,
   TshirtMeasurements,
 } from '../core/types';
+import { countActiveCurveOverrides } from '../core/geometry/curveOverrides';
 import { clamp } from '../core/geometry/math';
 import { solveNeckForTargetFoldedCm } from '../core/patterns/tshirt/neckSolver';
 import {
@@ -53,6 +56,7 @@ export interface SidebarProps {
   onExportProfilesJson: () => void;
   onImportProfilesJson: (rawJson: string) => void;
   onHighlightZone?: (zone: HighlightZone) => void;
+  onResetAllCurves?: () => void;
   onDownloadPatternPdf: () => void;
   onDownloadCalibrationPdf: () => void;
 }
@@ -266,6 +270,7 @@ export function Sidebar({
   onExportProfilesJson,
   onImportProfilesJson,
   onHighlightZone,
+  onResetAllCurves,
   onDownloadPatternPdf,
   onDownloadCalibrationPdf,
 }: SidebarProps) {
@@ -356,6 +361,8 @@ export function Sidebar({
   };
 
   const currentSilhouette: SilhouetteMode = fit.silhouetteMode ?? 'straight';
+  const currentNeckShape: NecklineShape = fit.necklineShape ?? 'crew';
+  const currentSleeveStyle: SleeveStyle = fit.sleeveStyle ?? 'short';
   const hasManualArmscye = measurements.armscyeDepth !== undefined;
   const baseUrl = import.meta.env.BASE_URL || '/';
   const currentFoldedSeamCm = Number((metrics.totalNeckMm / 20).toFixed(1));
@@ -420,7 +427,7 @@ export function Sidebar({
             </div>
           </div>
           <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
-            v1.3
+            v1.4
           </span>
         </div>
 
@@ -680,12 +687,40 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* Блок моделирования горловины (3 ползунка + контроль периметра шва и готовой глубины) */}
+        {/* Блок моделирования горловины (форма + 3 ползунка + контроль периметра шва и готовой глубины) */}
         <CollapsibleSection
           title="Моделирование горловины"
           subtitle={`Шов ${metrics.totalNeckMm.toFixed(0)} мм (${currentFoldedSeamCm.toFixed(1)} см вдвое) • спереди ${finishedFrontDepthCm.toFixed(1)} см`}
           defaultOpen={true}
         >
+          <div>
+            <div className="mb-1 text-[11px] font-semibold text-slate-700">
+              Форма выреза горловины
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['crew', 'Круглая'],
+                  ['v_neck', 'V-вырез'],
+                  ['boat', 'Лодочка'],
+                ] as const
+              ).map(([shape, title]) => (
+                <button
+                  key={shape}
+                  type="button"
+                  onClick={() => updateFit('necklineShape', shape)}
+                  className={`cursor-pointer rounded px-2 py-1.5 text-xs font-medium transition ${
+                    currentNeckShape === shape
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div
             className={`rounded-md border p-2 text-[11px] ${
               isNeckTooTight
@@ -766,6 +801,122 @@ export function Sidebar({
               Подогнать
             </button>
           </div>
+        </CollapsibleSection>
+
+        {/* Блок моделирования узлов фасона (Этап 8.3: рукав 3/4 и манжета + Оз, карман, разрезы, вытачка) */}
+        <CollapsibleSection
+          title="Рукав и детали фасона"
+          subtitle={`${
+            currentSleeveStyle === 'long_cuff'
+              ? 'Длинный с манжетой'
+              : currentSleeveStyle === 'three_quarter'
+                ? 'Рукав 3/4'
+                : 'Короткий рукав'
+          }${fit.chestPocket ? ' • карман' : ''}${
+            (fit.sideSlitHeightMm ?? 0) >= 10 ? ` • разрез ${fit.sideSlitHeightMm} мм` : ''
+          }${
+            (fit.bustDartDepthMm ?? 0) >= 4 ? ` • вытачка ${fit.bustDartDepthMm} мм` : ''
+          }`}
+          defaultOpen={false}
+        >
+          <div>
+            <div className="mb-1 text-[11px] font-semibold text-slate-700">
+              Длина и оформление рукава
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['short', 'Короткий'],
+                  ['three_quarter', 'Рукав 3/4'],
+                  ['long_cuff', 'С манжетой'],
+                ] as const
+              ).map(([st, title]) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => updateFit('sleeveStyle', st)}
+                  className={`cursor-pointer rounded px-2 py-1.5 text-xs font-medium transition ${
+                    currentSleeveStyle === st
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {currentSleeveStyle !== 'short' && (
+            <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2">
+              {inputMode === 'tsotshl_cm' ? (
+                <NumericField
+                  label="Оз (обхват запястья)"
+                  value={tsotshlCm.oz ?? Number(((measurements.wrist ?? 190) / 10).toFixed(1))}
+                  min={13}
+                  max={32}
+                  step={0.5}
+                  unit="см"
+                  onChange={(v) => updateTsotshlField('oz', v)}
+                />
+              ) : (
+                <NumericField
+                  label="Обхват запястья (Оз)"
+                  value={measurements.wrist ?? 190}
+                  min={130}
+                  max={320}
+                  step={2}
+                  showCmHint
+                  onChange={(v) => updateMeasurement('wrist', v)}
+                />
+              )}
+              {currentSleeveStyle === 'long_cuff' && (
+                <NumericField
+                  label="Высота манжеты (готовая)"
+                  value={fit.cuffFinishedHeight ?? 55}
+                  min={25}
+                  max={110}
+                  step={5}
+                  withSlider
+                  onChange={(v) => updateFit('cuffFinishedHeight', v)}
+                />
+              )}
+            </div>
+          )}
+
+          <label className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-800">
+            <span>Накладной нагрудный карман</span>
+            <input
+              type="checkbox"
+              checked={Boolean(fit.chestPocket)}
+              onChange={(e) => updateFit('chestPocket', e.target.checked)}
+            />
+          </label>
+
+          <NumericField
+            label="Боковые разрезы внизу"
+            value={fit.sideSlitHeightMm ?? 0}
+            min={0}
+            max={140}
+            step={5}
+            withSlider
+            onChange={(v) => updateFit('sideSlitHeightMm', v)}
+          />
+
+          <NumericField
+            label="Нагрудная вытачка (из бока)"
+            value={fit.bustDartDepthMm ?? 0}
+            min={0}
+            max={55}
+            step={2}
+            withSlider
+            onChange={(v) => updateFit('bustDartDepthMm', v)}
+          />
+          {(fit.bustDartDepthMm ?? 0) >= 4 && (
+            <div className="text-[10.5px] text-slate-500">
+              Низ полочки автоматически удлинён на раствор вытачки ({fit.bustDartDepthMm} мм) для точного совпадения бокового шва со спинкой после стачивания.
+            </div>
+          )}
         </CollapsibleSection>
 
         {/* 1. Секция: Мерки (с переключателем Стандартный мм <-> Школа 90-х см) */}
@@ -878,10 +1029,10 @@ export function Sidebar({
                 onChange={(v) => updateMeasurement('bicep', v)}
               />
               <NumericField
-                label="Длина короткого рукава"
+                label="Длина рукава (базовая)"
                 value={measurements.sleeveLength}
                 min={150}
-                max={450}
+                max={720}
                 step={5}
                 showCmHint
                 onChange={(v) => updateMeasurement('sleeveLength', v)}
@@ -1039,7 +1190,7 @@ export function Sidebar({
                 label="Др (длина рукава)"
                 value={tsotshlCm.dr}
                 min={15}
-                max={45}
+                max={72}
                 step={0.5}
                 unit="см"
                 onChange={(v) => updateTsotshlField('dr', v)}
@@ -1312,8 +1463,17 @@ export function Sidebar({
                   onChangeLayers({ ...layers, showBezierDebug: e.target.checked })
                 }
               />
-              <span>Отладка контрольных точек Безье</span>
+              <span>Живые рычаги кривых Безье</span>
             </label>
+            {countActiveCurveOverrides(fit.curveOverrides) > 0 && onResetAllCurves && (
+              <button
+                type="button"
+                onClick={onResetAllCurves}
+                className="w-full cursor-pointer rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
+              >
+                ↺ Сбросить правки кривых ({countActiveCurveOverrides(fit.curveOverrides)})
+              </button>
+            )}
             <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"

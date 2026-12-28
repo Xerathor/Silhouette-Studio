@@ -71,9 +71,28 @@ export interface PieceLabel {
   generatedDate: string;
 }
 
-export type PatternPieceId = 'back' | 'front' | 'sleeve' | 'neckband' | string;
+export type PatternPieceId =
+  | 'back'
+  | 'front'
+  | 'sleeve'
+  | 'neckband'
+  | 'cuff'
+  | 'pocket'
+  | string;
 
 export type RotationDeg = 0 | 90 | 180 | 270;
+
+export type NecklineShape = 'crew' | 'v_neck' | 'boat';
+
+export type SleeveStyle = 'short' | 'three_quarter' | 'long_cuff';
+
+export interface InternalMarking {
+  id: string;
+  contour: Contour;
+  label?: string;
+  labelPos?: Point;
+  dashed?: boolean;
+}
 
 export type HighlightZone =
   | 'chest'
@@ -102,6 +121,7 @@ export interface PatternPiece {
   notches: Notch[];
   grainline: Grainline;
   foldLine?: FoldLine;
+  internalPaths?: InternalMarking[];
   label: PieceLabel;
   boundingBox: BoundingBox;
   cutBoundingBox: BoundingBox;
@@ -120,6 +140,7 @@ export interface TshirtMeasurements {
   armscyeDepth?: number;  // Опциональная ручная глубина проймы (Впрз)
   backHalfWidth?: number; // Опциональная мерка ЦОТШЛ: Шс (1/2 ширины спины, мм)
   chestHalfWidth?: number;// Опциональная мерка ЦОТШЛ: ШгII (1/2 ширины груди, мм)
+  wrist?: number;         // Опциональная мерка: Оз (обхват запястья для длинного рукава с манжетой, мм)
 }
 
 export type MeasurementInputMode = 'standard_mm' | 'tsotshl_cm';
@@ -132,6 +153,15 @@ export type FabricPresetId =
   | 'footer_2thread'
   | 'interlock'
   | 'custom';
+
+export interface SegmentHandleOverride {
+  /** Смещение первого рычага (c1 - p0) в локальных мм детали */
+  c1Vec?: Point;
+  /** Смещение второго рычага (c2 - p3) в локальных мм детали */
+  c2Vec?: Point;
+}
+
+export type CurveOverrides = Record<string, SegmentHandleOverride>;
 
 export interface TshirtFitOptions {
   chestEase: number;             // Прибавка к обхвату груди (на весь обхват)
@@ -149,6 +179,13 @@ export interface TshirtFitOptions {
   silhouetteMode?: SilhouetteMode; // Силуэт стана: прямой / А-силуэт к бедрам / приталенный
   shoulderShiftForward?: number;   // Смещение плечевого шва вперед на сутулость (-15..+25 мм)
   fabricPreset?: FabricPresetId;   // Выбранный пресет трикотажного полотна
+  curveOverrides?: CurveOverrides; // Ручные правки рычагов Безье («Живые рычаги», Этап 8.1)
+  necklineShape?: NecklineShape;   // Форма горловины: круглая / V-образная / лодочка (Этап 8.3)
+  sleeveStyle?: SleeveStyle;       // Длина рукава: короткий / 3/4 / длинный с манжетом (Этап 8.3)
+  cuffFinishedHeight?: number;     // Высота манжеты длинного рукава в готовом виде (мм, по умолч. 55)
+  chestPocket?: boolean;           // Накладной нагрудный карман + разметка на полочке
+  sideSlitHeightMm?: number;       // Высота боковых разрезов внизу (0 = без разрезов)
+  bustDartDepthMm?: number;        // Раствор нагрудной вытачки из бокового шва под неэластичные ткани (мм)
 }
 
 export interface PrintOptions {

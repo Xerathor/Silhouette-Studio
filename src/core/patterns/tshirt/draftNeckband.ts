@@ -29,9 +29,11 @@ export function draftNeckband(
   const sizeLabel = options.sizeLabel ?? 'XXXL';
   const generatedDate = options.generatedDate ?? new Date().toISOString().slice(0, 10);
 
+  const isVNeck = fit.necklineShape === 'v_neck';
   const totalNeckMm = 2 * (neckInfo.neckBackHalfMm + neckInfo.neckFrontHalfMm);
   const stretchFactor = clamp(fit.neckbandStretchFactor, 0.65, 0.98);
-  const neckbandLengthMm = totalNeckMm * stretchFactor;
+  // Для V-образного выреза добавляем +20 мм технологического запаса на формирование уголка мысика по центру переда
+  const neckbandLengthMm = totalNeckMm * stretchFactor + (isVNeck ? 20 : 0);
   const finishedWidth = clamp(fit.neckbandFinishedWidth, 10, 60);
   const neckbandHeightMm = 2 * finishedWidth;
 
@@ -81,7 +83,11 @@ export function draftNeckband(
   const quarterStations: Array<{ id: string; ratio: number; label: string }> = [
     { id: 'neckband-q0-cb', ratio: 0, label: 'ЦС (1/4)' },
     { id: 'neckband-q1-side', ratio: 0.25, label: 'Бок 1 (2/4)' },
-    { id: 'neckband-q2-cf', ratio: 0.5, label: 'ЦП (3/4)' },
+    {
+      id: 'neckband-q2-cf',
+      ratio: 0.5,
+      label: isVNeck ? 'Мысик V (ЦП)' : 'ЦП (3/4)',
+    },
     { id: 'neckband-q3-side', ratio: 0.75, label: 'Бок 2 (4/4)' },
   ];
 
@@ -120,7 +126,7 @@ export function draftNeckband(
         x: 14,
         y: Math.max(11, neckbandHeightMm * 0.34),
       },
-      title: `Бейка горловины (${neckbandLengthMm.toFixed(1)} × ${neckbandHeightMm.toFixed(0)} мм)`,
+      title: `${isVNeck ? 'Бейка V-выреза' : 'Бейка горловины'} (${neckbandLengthMm.toFixed(1)} × ${neckbandHeightMm.toFixed(0)} мм)`,
       size: sizeLabel,
       cutQuantity: 'Кроить: 1 дет. (рибана / кашкорсе)',
       allowanceInfo: `Припуски: ${fit.seamAllowance} мм со всех сторон (К растяж. ${stretchFactor})`,

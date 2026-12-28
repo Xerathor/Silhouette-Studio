@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { type GhostSnapshot, PatternViewport } from './components/PatternViewport';
 import { Sidebar, type ViewportLayers } from './components/Sidebar';
+import { countActiveCurveOverrides } from './core/geometry/curveOverrides';
+import { rotatePatternPiece } from './core/geometry/transform';
 import { packPatternPieces } from './core/layout/packer';
 import { generateTshirt } from './core/patterns/tshirt/generateTshirt';
 import { buildTileGrid } from './core/pdf/tiler';
 import type {
+  CurveOverrides,
   HighlightZone,
+  PackedCanvas,
+  Point,
   PrintOptions,
   TshirtFitOptions,
   TshirtMeasurements,
@@ -84,19 +89,22 @@ export default function App() {
   );
 
   useEffect(() => {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        const payload: PersistedAppState = {
-          measurements,
-          fit,
-          printOptions,
-          activePreset,
-        };
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    const timer = window.setTimeout(() => {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          const payload: PersistedAppState = {
+            measurements,
+            fit,
+            printOptions,
+            activePreset,
+          };
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        }
+      } catch {
+        // Игнорируем ограничения записи localStorage
       }
-    } catch {
-      // Игнорируем ограничения записи localStorage
-    }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [measurements, fit, printOptions, activePreset]);
   const [isExportingPattern, setIsExportingPattern] = useState(false);
   const [isExportingCalibration, setIsExportingCalibration] = useState(false);
@@ -104,6 +112,8 @@ export default function App() {
   const [shareCopied, setShareCopied] = useState(false);
   const [highlightedZone, setHighlightedZone] = useState<HighlightZone>(null);
   const [ghostSnapshot, setGhostSnapshot] = useState<GhostSnapshot | null>(null);
+  const frozenCanvasRef = useRef<PackedCanvas | null>(null);
+  const lastLayoutKeyRef = useRef<string>('');
   const [profiles, setProfiles] = useState<SavedPatternProfile[]>(() => {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return [];
@@ -192,22 +202,175 @@ export default function App() {
   const generatedDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const sizeLabel = activePreset === 'my_size' ? 'XXXL (MY_SIZE)' : 'XXXL';
 
+  // Базовый (неотредактированный вручную) чертёж пересчитывается ТОЛЬКО при смене мерок/посадки,
+  // но НЕ при перетаскивании рычагов curveOverrides!
+  const baseFitWithoutCurves = useMemo(
+    () => ({ ...fit, curveOverrides: undefined }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      fit.chestEase,
+      fit.bellyEase,
+      fit.bicepEase,
+      fit.frontHemDrop,
+      fit.neckWidthExtra,
+      fit.frontNeckDepth,
+      fit.backNeckDepth,
+      fit.neckbandFinishedWidth,
+      fit.neckbandStretchFactor,
+      fit.sleeveCapEasePercent,
+      fit.seamAllowance,
+      fit.hemAllowance,
+      fit.silhouetteMode,
+      fit.shoulderShiftForward,
+      fit.fabricPreset,
+      fit.necklineShape,
+      fit.sleeveStyle,
+      fit.cuffFinishedHeight,
+      fit.chestPocket,
+      fit.sideSlitHeightMm,
+      fit.bustDartDepthMm,
+    ],
+  );
+
+  const baseBundle = useMemo(
+    () =>
+      generateTshirt(measurements, baseFitWithoutCurves, {
+        sizeLabel,
+        generatedDate,
+      }),
+    [measurements, baseFitWithoutCurves, sizeLabel, generatedDate],
+  );
+
   const { bundle, canvas, tileGrid } = useMemo(() => {
-    const generated = generateTshirt(measurements, fit, {
-      sizeLabel,
-      generatedDate,
+    const hasOverrides = countActiveCurveOverrides(fit.curveOverrides) > 0;
+    const generated = hasOverrides
+      ? generateTshirt(measurements, fit, {
+          sizeLabel,
+          generatedDate,
+        })
+      : baseBundle;
+
+    // Ключ параметров раскладки (без curveOverrides): пока включен режим редактирования Безье,
+    // не переупаковываем и не переворачиваем детали при правке кривой, чтобы чертёж стоял на месте и обновлялся мгновенно!
+    const layoutKey = JSON.stringify({
+      m: measurements,
+      f: baseFitWithoutCurves,
+      p: printOptions,
+      s: sizeLabel,
     });
+
+    if (
+      layers.showBezierDebug &&
+      frozenCanvasRef.current &&
+      lastLayoutKeyRef.current === layoutKey
+    ) {
+      const prevCanvas = frozenCanvasRef.current;
+      const inPlacePieces = generated.pieces.map((newPiece) => {
+        const prevPiece = prevCanvas.pieces.find((p) => p.id === newPiece.id);
+        if (!prevPiece) return newPiece;
+        const rot = prevPiece.rotationDeg ?? 0;
+        const rotated = rotatePatternPiece(newPiece, rot);
+        const prevAnchorWorld = {
+          x: prevPiece.origin.x + prevPiece.seamContour.segments[0].p0.x,
+          y: prevPiece.origin.y + prevPiece.seamContour.segments[0].p0.y,
+        };
+        return {
+          ...rotated,
+          origin: {
+            x: prevAnchorWorld.x - rotated.seamContour.segments[0].p0.x,
+            y: prevAnchorWorld.y - rotated.seamContour.segments[0].p0.y,
+          },
+        };
+      });
+      const frozenCanvas: PackedCanvas = {
+        ...prevCanvas,
+        pieces: inPlacePieces,
+      };
+      const grid = buildTileGrid(frozenCanvas, printOptions);
+      return {
+        bundle: generated,
+        canvas: frozenCanvas,
+        tileGrid: grid,
+      };
+    }
+
     const packed = packPatternPieces(generated.pieces, {
       gapMm: 24,
       printOptions,
     });
+    frozenCanvasRef.current = packed;
+    lastLayoutKeyRef.current = layoutKey;
     const grid = buildTileGrid(packed, printOptions);
     return {
       bundle: generated,
       canvas: packed,
       tileGrid: grid,
     };
-  }, [measurements, fit, printOptions, sizeLabel, generatedDate]);
+  }, [
+    measurements,
+    fit,
+    baseFitWithoutCurves,
+    baseBundle,
+    printOptions,
+    sizeLabel,
+    generatedDate,
+    layers.showBezierDebug,
+  ]);
+
+  const handleUpdateCurveHandle = (
+    overrideKey: string,
+    handle: 'c1' | 'c2',
+    vecLocal: Point,
+  ) => {
+    setFit((prev) => {
+      const existing = prev.curveOverrides ?? {};
+      const segEntry = existing[overrideKey] ?? {};
+      const nextOverrides: CurveOverrides = {
+        ...existing,
+        [overrideKey]: {
+          ...segEntry,
+          [handle === 'c1' ? 'c1Vec' : 'c2Vec']: vecLocal,
+        },
+      };
+      return {
+        ...prev,
+        curveOverrides: nextOverrides,
+      };
+    });
+  };
+
+  const handleResetSingleCurveHandle = (
+    overrideKey: string,
+    handle: 'c1' | 'c2',
+  ) => {
+    setFit((prev) => {
+      if (!prev.curveOverrides?.[overrideKey]) return prev;
+      const nextOverrides: CurveOverrides = { ...prev.curveOverrides };
+      const segEntry = { ...nextOverrides[overrideKey] };
+      if (handle === 'c1') {
+        delete segEntry.c1Vec;
+      } else {
+        delete segEntry.c2Vec;
+      }
+      if (!segEntry.c1Vec && !segEntry.c2Vec) {
+        delete nextOverrides[overrideKey];
+      } else {
+        nextOverrides[overrideKey] = segEntry;
+      }
+      return {
+        ...prev,
+        curveOverrides:
+          Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+      };
+    });
+  };
+
+  const handleResetAllCurves = () => {
+    setFit((prev) => ({
+      ...prev,
+      curveOverrides: undefined,
+    }));
+  };
 
   const handleToggleLayer = (key: keyof ViewportLayers) => {
     setLayers((prev) => {
@@ -236,6 +399,12 @@ export default function App() {
         neckbandFinishedWidth: MY_SIZE_FIT.neckbandFinishedWidth,
         neckbandStretchFactor: MY_SIZE_FIT.neckbandStretchFactor,
         silhouetteMode: MY_SIZE_FIT.silhouetteMode,
+        curveOverrides: undefined,
+        necklineShape: undefined,
+        sleeveStyle: undefined,
+        chestPocket: undefined,
+        sideSlitHeightMm: undefined,
+        bustDartDepthMm: undefined,
       }));
     } else {
       setMeasurements({ ...XXXL_DEFAULT });
@@ -250,6 +419,12 @@ export default function App() {
         neckbandFinishedWidth: FIT_DEFAULT.neckbandFinishedWidth,
         neckbandStretchFactor: FIT_DEFAULT.neckbandStretchFactor,
         silhouetteMode: FIT_DEFAULT.silhouetteMode,
+        curveOverrides: undefined,
+        necklineShape: undefined,
+        sleeveStyle: undefined,
+        chestPocket: undefined,
+        sideSlitHeightMm: undefined,
+        bustDartDepthMm: undefined,
       }));
     }
     setActivePreset(preset);
@@ -345,6 +520,7 @@ export default function App() {
         onExportProfilesJson={handleExportProfilesJson}
         onImportProfilesJson={handleImportProfilesJson}
         onHighlightZone={setHighlightedZone}
+        onResetAllCurves={handleResetAllCurves}
         onDownloadPatternPdf={handleDownloadPatternPdf}
         onDownloadCalibrationPdf={handleDownloadCalibrationPdf}
       />
@@ -357,6 +533,7 @@ export default function App() {
         )}
         <PatternViewport
           bundle={bundle}
+          baseBundle={baseBundle}
           canvas={canvas}
           tileGrid={tileGrid}
           layers={layers}
@@ -378,6 +555,9 @@ export default function App() {
             })
           }
           onClearGhost={() => setGhostSnapshot(null)}
+          onUpdateCurveHandle={handleUpdateCurveHandle}
+          onResetSingleCurveHandle={handleResetSingleCurveHandle}
+          onResetAllCurves={handleResetAllCurves}
         />
       </main>
     </div>

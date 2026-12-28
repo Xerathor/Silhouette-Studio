@@ -1,5 +1,6 @@
 import type { CubicBezierSegment, Point, TshirtFitOptions, TshirtMeasurements } from '../../types';
 import { cubicLength } from '../../geometry/bezier';
+import { applySegmentOverride } from '../../geometry/curveOverrides';
 import { addPoints, clamp, scalePoint } from '../../geometry/math';
 import { computeBodySharedParams } from './shared';
 
@@ -22,57 +23,84 @@ export function evaluateNeckLengthsFast(
 ): { totalNeckMm: number; neckbandLengthMm: number; neckHalfWidthMm: number } {
   const shared = computeBodySharedParams(measurements, fit);
 
-  // 1. Горловина спинки (идентично draftBack.ts)
+  // 1. Горловина спинки (идентично draftBack.ts, включая режим «лодочка»)
+  const isBoat = fit.necklineShape === 'boat';
+  const isVNeck = fit.necklineShape === 'v_neck';
   const backHps = shared.backHps;
-  const rawBackNeckDepth = clamp(fit.backNeckDepth, 10, shared.armscyeDepthMm * 0.45);
+  const rawBackNeckDepth = clamp(
+    isBoat ? Math.min(fit.backNeckDepth, 22) : fit.backNeckDepth,
+    8,
+    shared.armscyeDepthMm * 0.45,
+  );
   const cbNeckY = Math.max(4, backHps.y + rawBackNeckDepth);
   const effectiveBackDrop = Math.max(8, cbNeckY - backHps.y);
-  const backNeck: CubicBezierSegment = {
-    kind: 'cubic',
-    p0: { x: 0, y: cbNeckY },
-    c1: { x: backHps.x * 0.55, y: cbNeckY },
-    c2: addPoints(
-      backHps,
-      scalePoint(
-        shared.shoulderDownPerp,
-        Math.min(effectiveBackDrop * 0.68, backHps.x * 0.38),
+  const backNeck: CubicBezierSegment = applySegmentOverride(
+    {
+      kind: 'cubic',
+      p0: { x: 0, y: cbNeckY },
+      c1: { x: backHps.x * (isBoat ? 0.68 : 0.55), y: cbNeckY },
+      c2: addPoints(
+        backHps,
+        scalePoint(
+          shared.shoulderDownPerp,
+          Math.min(effectiveBackDrop * 0.68, backHps.x * 0.38),
+        ),
       ),
-    ),
-    p3: { ...backHps },
-    edgeType: 'seam',
-  };
+      p3: { ...backHps },
+      edgeType: 'seam',
+      label: 'back-neck',
+    },
+    fit.curveOverrides,
+  );
 
-  // 2. Горловина полочки (идентично draftFront.ts)
+  // 2. Горловина полочки (идентично draftFront.ts, включая V-вырез и лодочку)
   const frontHps: Point = shared.frontHps;
+  const targetFrontDepth = isBoat
+    ? Math.min(fit.frontNeckDepth, 58)
+    : fit.frontNeckDepth;
   const rawFrontNeckDepth = clamp(
-    fit.frontNeckDepth,
-    Math.max(25, fit.backNeckDepth + 15),
+    targetFrontDepth,
+    Math.max(20, rawBackNeckDepth + 12),
     shared.armscyeDepthMm * 0.85,
   );
   const cfNeckY = clamp(
     frontHps.y + rawFrontNeckDepth,
-    frontHps.y + 30,
+    frontHps.y + 24,
     shared.armscyeDepthMm * 0.92,
   );
-  const effectiveFrontDrop = Math.max(25, cfNeckY - frontHps.y);
-  const frontNeck: CubicBezierSegment = {
-    kind: 'cubic',
-    p0: { x: 0, y: cfNeckY },
-    c1: { x: frontHps.x * 0.55, y: cfNeckY },
-    c2: addPoints(
-      frontHps,
-      scalePoint(
-        shared.shoulderDownPerp,
-        Math.min(effectiveFrontDrop * 0.56, frontHps.x * 0.62),
+  const effectiveFrontDrop = Math.max(20, cfNeckY - frontHps.y);
+  const frontC1: Point = isVNeck
+    ? {
+        x: frontHps.x * 0.35,
+        y: cfNeckY - effectiveFrontDrop * 0.32,
+      }
+    : {
+        x: frontHps.x * (isBoat ? 0.68 : 0.55),
+        y: cfNeckY,
+      };
+  const frontHandle2Len = isVNeck
+    ? Math.min(effectiveFrontDrop * 0.28, frontHps.x * 0.25)
+    : Math.min(effectiveFrontDrop * 0.56, frontHps.x * 0.62);
+  const frontNeck: CubicBezierSegment = applySegmentOverride(
+    {
+      kind: 'cubic',
+      p0: { x: 0, y: cfNeckY },
+      c1: frontC1,
+      c2: addPoints(
+        frontHps,
+        scalePoint(shared.shoulderDownPerp, frontHandle2Len),
       ),
-    ),
-    p3: { ...frontHps },
-    edgeType: 'seam',
-  };
+      p3: { ...frontHps },
+      edgeType: 'seam',
+      label: 'front-neck',
+    },
+    fit.curveOverrides,
+  );
 
   const totalNeckMm = 2 * (cubicLength(backNeck) + cubicLength(frontNeck));
   const stretchFactor = clamp(fit.neckbandStretchFactor, 0.65, 0.98);
-  const neckbandLengthMm = totalNeckMm * stretchFactor;
+  const neckbandLengthMm =
+    totalNeckMm * stretchFactor + (isVNeck ? 20 : 0);
 
   return {
     totalNeckMm,

@@ -6,8 +6,10 @@ import type {
 } from '../../types';
 import { FIT_DEFAULT, XXXL_DEFAULT } from '../../../data/presets';
 import { draftBack } from './draftBack';
+import { draftCuff } from './draftCuff';
 import { draftFront } from './draftFront';
 import { draftNeckband } from './draftNeckband';
+import { draftPocket } from './draftPocket';
 import { draftSleeve } from './draftSleeve';
 import { computeBodySharedParams } from './shared';
 
@@ -116,13 +118,42 @@ export function generateTshirt(
     warnings,
   };
 
+  const pieces = [
+    backResult.piece,
+    frontResult.piece,
+    sleeveResult.piece,
+    neckbandResult.piece,
+  ];
+
+  // Опциональная деталь 5: Трикотажная манжета длинного рукава (Этап 8.3)
+  if (fit.sleeveStyle === 'long_cuff') {
+    const cuffResult = draftCuff(measurements, fit, {
+      sizeLabel,
+      generatedDate,
+    });
+    pieces.push(cuffResult.piece);
+  }
+
+  // Опциональная деталь 6: Накладной нагрудный карман + разметка на Полочке (Этап 8.3)
+  if (fit.chestPocket) {
+    const pocketResult = draftPocket(
+      measurements,
+      fit,
+      shared.armscyeDepthMm,
+      {
+        sizeLabel,
+        generatedDate,
+      },
+    );
+    frontResult.piece.internalPaths = [
+      ...(frontResult.piece.internalPaths ?? []),
+      pocketResult.frontPlacementMarking,
+    ];
+    pieces.push(pocketResult.piece);
+  }
+
   return {
-    pieces: [
-      backResult.piece,
-      frontResult.piece,
-      sleeveResult.piece,
-      neckbandResult.piece,
-    ],
+    pieces,
     metrics,
     measurements,
     fit,

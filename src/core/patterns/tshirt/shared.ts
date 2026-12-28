@@ -116,8 +116,11 @@ export function computeBodySharedParams(
     waistHalfBodyWidthMm = maxFull / 4;
   }
 
-  // 2. Половина ширины горловины
+  // 2. Половина ширины горловины (с учетом фасона горловины: круглая / V-вырез / лодочка)
   let neckHalfWidthMm = measurements.neck / 6 + fit.neckWidthExtra;
+  if (fit.necklineShape === 'boat') {
+    neckHalfWidthMm = Math.max(neckHalfWidthMm, measurements.shoulderWidth * 0.31);
+  }
 
   // 3. Половина ширины плеч + защита от аномалий
   let shoulderHalfWidthMm = measurements.shoulderWidth / 2;

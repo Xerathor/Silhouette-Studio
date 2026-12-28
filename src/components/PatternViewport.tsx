@@ -1,13 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { clamp } from '../core/geometry/math';
+import {
+  computeConstrainedHandleVec,
+  countActiveCurveOverrides,
+  inverseRotateVector,
+  normalizeOverrideKey,
+} from '../core/geometry/curveOverrides';
+import { clamp, distanceBetween } from '../core/geometry/math';
+import {
+  buildFullSegmentMeasurement,
+  buildRulerMeasurement,
+  collectContoursSnapPoints,
+  collectPieceSnapPoints,
+  type ContourHit,
+  type CurvimeterArcMeasurement,
+  findNearestContourHit,
+  findNearestSnapPoint,
+  humanizeSegmentLabel,
+  measureContourSubArc,
+  type RulerMeasurement,
+  type SnapPoint,
+} from '../core/geometry/measureTools';
+import { computeContourBoundingBox } from '../core/geometry/bezier';
 import { rotatePatternPiece } from '../core/geometry/transform';
 import { buildSeamTruingInspection } from '../core/patterns/tshirt/truing';
 import type {
   Contour,
+  CubicBezierSegment,
   HighlightZone,
   PackedCanvas,
   PatternPiece,
   Point,
+  RotationDeg,
   Segment,
   TileGrid,
   TshirtPatternBundle,
@@ -22,6 +45,7 @@ export interface GhostSnapshot {
 
 export interface PatternViewportProps {
   bundle: TshirtPatternBundle;
+  baseBundle: TshirtPatternBundle;
   canvas: PackedCanvas;
   tileGrid: TileGrid;
   layers: ViewportLayers;
@@ -32,6 +56,13 @@ export interface PatternViewportProps {
   onToggleAutoNest: () => void;
   onCaptureGhost: () => void;
   onClearGhost: () => void;
+  onUpdateCurveHandle: (
+    overrideKey: string,
+    handle: 'c1' | 'c2',
+    vecLocal: Point,
+  ) => void;
+  onResetSingleCurveHandle: (overrideKey: string, handle: 'c1' | 'c2') => void;
+  onResetAllCurves: () => void;
 }
 
 interface ViewTransform {
@@ -63,6 +94,15 @@ function segmentToSvgCmd(seg: Segment, origin: Point, withMove: boolean): string
   }
   return parts.join(' ');
 }
+
+function segmentsChainToSvgPath(segments: Segment[]): string {
+  if (segments.length === 0) return '';
+  return segments
+    .map((seg, idx) => segmentToSvgCmd(seg, { x: 0, y: 0 }, idx === 0))
+    .join(' ');
+}
+
+type MeasureToolMode = 'none' | 'ruler' | 'curvimeter';
 
 function contourToSvgPath(contour: Contour, origin: Point): string {
   if (contour.segments.length === 0) return '';
@@ -218,6 +258,32 @@ function renderPieceAnnotations(
 
   return (
     <g className="select-none">
+      {/* Внутренние конструктивные линии (вытачка, разметка кармана, линия сгиба манжеты, разрез) */}
+      {piece.internalPaths?.map((mk) => (
+        <g key={mk.id}>
+          <path
+            d={contourToSvgPath(mk.contour, piece.origin)}
+            fill="none"
+            stroke="#4f46e5"
+            strokeWidth={invStroke(1.3, 0.35)}
+            strokeDasharray={mk.dashed ? '4.5 3' : undefined}
+            strokeLinejoin="round"
+          />
+          {mk.label && mk.labelPos && (
+            <text
+              x={ox + mk.labelPos.x}
+              y={oy + mk.labelPos.y}
+              textAnchor="middle"
+              fontSize={7.4}
+              fontWeight={700}
+              fill="#4338ca"
+            >
+              {mk.label}
+            </text>
+          )}
+        </g>
+      ))}
+
       {/* Надсечки */}
       {piece.notches.map((notch) => {
         const baseLocal =
@@ -565,8 +631,30 @@ function renderPieceHighlightOverlay(
   );
 }
 
+function forwardRotateVector(vec: Point, rotationDeg: RotationDeg = 0): Point {
+  if (rotationDeg === 90) {
+    return { x: -vec.y, y: vec.x };
+  }
+  if (rotationDeg === 180) {
+    return { x: -vec.x, y: -vec.y };
+  }
+  if (rotationDeg === 270) {
+    return { x: vec.y, y: -vec.x };
+  }
+  return { x: vec.x, y: vec.y };
+}
+
+interface LiveBezierPreview {
+  overrideKey: string;
+  handle: 'c1' | 'c2';
+  localVec: Point;
+  isLocked90: boolean;
+  isMagnetSnapped: boolean;
+}
+
 export function PatternViewport({
   bundle,
+  baseBundle,
   canvas,
   tileGrid,
   layers,
@@ -577,8 +665,12 @@ export function PatternViewport({
   onToggleAutoNest,
   onCaptureGhost,
   onClearGhost,
+  onUpdateCurveHandle,
+  onResetSingleCurveHandle,
+  onResetAllCurves,
 }: PatternViewportProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const [containerSize, setContainerSize] = useState<{ w: number; h: number }>({
     w: 0,
     h: 0,
@@ -591,6 +683,29 @@ export function PatternViewport({
   const [hasInitializedFit, setHasInitializedFit] = useState(false);
   const [truingMode, setTruingMode] = useState(false);
   const [showGhostLayer, setShowGhostLayer] = useState(true);
+  // По умолчанию рычаги двигаются СВОБОДНО в любую сторону (с мягким магнитом ±7° к зеленому лучу 90°),
+  // без необходимости зажимать Shift! При желании можно включить строгий рельс 90° кнопкой или зажав Shift.
+  const [strict90LockMode, setStrict90LockMode] = useState(false);
+  const [livePreview, setLivePreview] = useState<LiveBezierPreview | null>(null);
+
+  // Этап 8.2: Инструменты «Линейка» и «Курвиметр» на холсте
+  const [measureTool, setMeasureTool] = useState<MeasureToolMode>('none');
+  const [rulerLines, setRulerLines] = useState<RulerMeasurement[]>([]);
+  const [curvArcs, setCurvArcs] = useState<CurvimeterArcMeasurement[]>([]);
+  const [pendingRulerStart, setPendingRulerStart] = useState<{
+    point: Point;
+    label?: string;
+  } | null>(null);
+  const [pendingCurvStart, setPendingCurvStart] = useState<ContourHit | null>(null);
+  const [hoverWorldPt, setHoverWorldPt] = useState<Point | null>(null);
+  const [hoverSnapPt, setHoverSnapPt] = useState<SnapPoint | null>(null);
+  const [hoverContourHit, setHoverContourHit] = useState<ContourHit | null>(null);
+
+  const clickTrackRef = useRef<{
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
 
   const dragStateRef = useRef<{
     pointerId: number;
@@ -600,10 +715,97 @@ export function PatternViewport({
     originTy: number;
   } | null>(null);
 
+  const bezierDragRef = useRef<{
+    pointerId: number;
+    overrideKey: string;
+    handle: 'c1' | 'c2';
+    anchorWorld: Point;
+    rotationDeg: RotationDeg;
+    baseSegUnrotated: CubicBezierSegment;
+    latestLocalVec: Point;
+  } | null>(null);
+
+  const activeOverridesCount = useMemo(
+    () => countActiveCurveOverrides(bundle.fit.curveOverrides),
+    [bundle.fit.curveOverrides],
+  );
+
   const truingInspection = useMemo(
     () => (truingMode ? buildSeamTruingInspection(bundle) : null),
     [truingMode, bundle],
   );
+
+  // Активный набор деталей для измерений (включая синтетические детали в режиме «Проверка швов»)
+  const measurablePieces = useMemo<PatternPiece[]>(() => {
+    if (!truingInspection) return canvas.pieces;
+    const synth: PatternPiece[] = [];
+    for (const grp of truingInspection.groups) {
+      for (const [suffix, title, contour] of [
+        ['back', 'Спинка', grp.backSeamContour],
+        ['front', 'Полочка', grp.frontSeamContour],
+      ] as const) {
+        const box = computeContourBoundingBox(contour);
+        synth.push({
+          id: `truing-${grp.id}-${suffix}`,
+          name: title,
+          origin: { x: 0, y: 0 },
+          seamContour: contour,
+          cutContour: contour,
+          notches: [],
+          grainline: { start: { x: 0, y: 0 }, end: { x: 0, y: 10 }, label: '' },
+          label: {
+            position: { x: 0, y: 0 },
+            title,
+            size: '',
+            cutQuantity: '',
+            allowanceInfo: '',
+            generatedDate: '',
+          },
+          boundingBox: box,
+          cutBoundingBox: box,
+        });
+      }
+    }
+    return synth;
+  }, [truingInspection, canvas.pieces]);
+
+  const snapPoints = useMemo<SnapPoint[]>(() => {
+    if (measureTool === 'none') return [];
+    if (truingInspection) {
+      const list: Array<{ contour: Contour; name: string }> = [];
+      for (const grp of truingInspection.groups) {
+        list.push({ contour: grp.backSeamContour, name: 'Спинка' });
+        list.push({ contour: grp.frontSeamContour, name: 'Полочка' });
+      }
+      return collectContoursSnapPoints(list);
+    }
+    return collectPieceSnapPoints(canvas.pieces, layers.showSeamAllowance);
+  }, [measureTool, truingInspection, canvas.pieces, layers.showSeamAllowance]);
+
+  // Клавиша Escape сбрасывает незавершенный первый клик или выключает линейку/курвиметр
+  useEffect(() => {
+    if (measureTool === 'none') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (pendingRulerStart || pendingCurvStart) {
+          setPendingRulerStart(null);
+          setPendingCurvStart(null);
+        } else {
+          setMeasureTool('none');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [measureTool, pendingRulerStart, pendingCurvStart]);
+
+  const switchMeasureTool = (next: MeasureToolMode) => {
+    setPendingRulerStart(null);
+    setPendingCurvStart(null);
+    setHoverSnapPt(null);
+    setHoverContourHit(null);
+    setMeasureTool((prev) => (prev === next ? 'none' : next));
+  };
 
   const worldExtent = useMemo(() => {
     if (truingInspection) {
@@ -715,6 +917,11 @@ export function PatternViewport({
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
     (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+    clickTrackRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+    };
     dragStateRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -725,22 +932,195 @@ export function PatternViewport({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const bz = bezierDragRef.current;
+    if (bz && bz.pointerId === e.pointerId) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const worldX = (e.clientX - rect.left - transform.tx) / transform.scale;
+      const worldY = (e.clientY - rect.top - transform.ty) / transform.scale;
+      const rawVecWorld = {
+        x: worldX - bz.anchorWorld.x,
+        y: worldY - bz.anchorWorld.y,
+      };
+      const rawVecLocal = inverseRotateVector(rawVecWorld, bz.rotationDeg);
+      const useFreeAngle = strict90LockMode ? e.shiftKey : !e.shiftKey;
+      const nextVecLocal = computeConstrainedHandleVec(
+        rawVecLocal,
+        bz.baseSegUnrotated,
+        bz.handle,
+        useFreeAngle,
+        { magneticSnapDeg: 6 },
+      );
+
+      const strictVec = computeConstrainedHandleVec(
+        rawVecLocal,
+        bz.baseSegUnrotated,
+        bz.handle,
+        false,
+      );
+      const isSnapped =
+        Math.hypot(nextVecLocal.x - strictVec.x, nextVecLocal.y - strictVec.y) <
+        0.05;
+
+      bz.latestLocalVec = nextVecLocal;
+      setLivePreview({
+        overrideKey: bz.overrideKey,
+        handle: bz.handle,
+        localVec: nextVecLocal,
+        isLocked90: !useFreeAngle,
+        isMagnetSnapped: useFreeAngle && isSnapped,
+      });
+      return;
+    }
+
     const drag = dragStateRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    setTransform((prev) => ({
-      ...prev,
-      tx: drag.originTx + dx,
-      ty: drag.originTy + dy,
-    }));
+    if (drag && drag.pointerId === e.pointerId) {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (Math.hypot(dx, dy) > 4 && clickTrackRef.current) {
+        clickTrackRef.current.moved = true;
+      }
+      if (clickTrackRef.current?.moved || measureTool === 'none') {
+        setTransform((prev) => ({
+          ...prev,
+          tx: drag.originTx + dx,
+          ty: drag.originTy + dy,
+        }));
+      }
+      return;
+    }
+
+    // Живое отслеживание курсора для инструментов «Линейка» и «Курвиметр»
+    if (measureTool !== 'none') {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const rawWorld = {
+        x: (e.clientX - rect.left - transform.tx) / transform.scale,
+        y: (e.clientY - rect.top - transform.ty) / transform.scale,
+      };
+      const snapRadiusMm = Math.max(4, 11 / Math.max(0.2, transform.scale));
+      const snapped = !e.altKey
+        ? findNearestSnapPoint(rawWorld, snapPoints, snapRadiusMm)
+        : null;
+      const effectiveWorld = snapped ? snapped.point : rawWorld;
+
+      setHoverSnapPt(snapped);
+      setHoverWorldPt(effectiveWorld);
+
+      if (measureTool === 'curvimeter') {
+        const targetPieces = pendingCurvStart
+          ? measurablePieces.filter((p) => p.id === pendingCurvStart.pieceId)
+          : measurablePieces;
+        const hit = findNearestContourHit(effectiveWorld, targetPieces, {
+          maxDistMm: Math.max(14, 26 / Math.max(0.2, transform.scale)),
+          includeCutContour: pendingCurvStart
+            ? pendingCurvStart.contourKind === 'cut'
+            : layers.showSeamAllowance && !truingInspection,
+        });
+        if (
+          hit &&
+          pendingCurvStart &&
+          hit.contourKind !== pendingCurvStart.contourKind
+        ) {
+          setHoverContourHit(null);
+        } else {
+          setHoverContourHit(hit);
+        }
+      }
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const bz = bezierDragRef.current;
+    if (bz && bz.pointerId === e.pointerId) {
+      bezierDragRef.current = null;
+      setLivePreview(null);
+      if ((e.currentTarget as SVGSVGElement).hasPointerCapture(e.pointerId)) {
+        (e.currentTarget as SVGSVGElement).releasePointerCapture(e.pointerId);
+      }
+      onUpdateCurveHandle(bz.overrideKey, bz.handle, bz.latestLocalVec);
+      return;
+    }
+
+    const wasCleanClick =
+      clickTrackRef.current !== null && !clickTrackRef.current.moved;
+    clickTrackRef.current = null;
+
     if (dragStateRef.current?.pointerId === e.pointerId) {
       dragStateRef.current = null;
       if ((e.currentTarget as SVGSVGElement).hasPointerCapture(e.pointerId)) {
         (e.currentTarget as SVGSVGElement).releasePointerCapture(e.pointerId);
+      }
+    }
+
+    if (wasCleanClick && measureTool !== 'none') {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const rawWorld = {
+        x: (e.clientX - rect.left - transform.tx) / transform.scale,
+        y: (e.clientY - rect.top - transform.ty) / transform.scale,
+      };
+      const snapRadiusMm = Math.max(4, 11 / Math.max(0.2, transform.scale));
+      const snapped = !e.altKey
+        ? findNearestSnapPoint(rawWorld, snapPoints, snapRadiusMm)
+        : null;
+      const pt = snapped ? snapped.point : rawWorld;
+
+      if (measureTool === 'ruler') {
+        if (!pendingRulerStart) {
+          setPendingRulerStart({ point: pt, label: snapped?.label });
+        } else if (distanceBetween(pendingRulerStart.point, pt) > 0.25) {
+          const item = buildRulerMeasurement(
+            pendingRulerStart.point,
+            pt,
+            `ruler-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            pendingRulerStart.label,
+            snapped?.label,
+          );
+          setRulerLines((prev) => [...prev, item]);
+          setPendingRulerStart(null);
+        }
+      } else if (measureTool === 'curvimeter') {
+        const targetPieces = pendingCurvStart
+          ? measurablePieces.filter((p) => p.id === pendingCurvStart.pieceId)
+          : measurablePieces;
+        const hit = findNearestContourHit(pt, targetPieces, {
+          maxDistMm: Math.max(14, 26 / Math.max(0.2, transform.scale)),
+          includeCutContour: pendingCurvStart
+            ? pendingCurvStart.contourKind === 'cut'
+            : layers.showSeamAllowance && !truingInspection,
+        });
+
+        if (!hit) {
+          setPendingCurvStart(null);
+        } else if (!pendingCurvStart) {
+          setPendingCurvStart(hit);
+        } else if (hit.pieceId === pendingCurvStart.pieceId) {
+          const piece = measurablePieces.find((p) => p.id === hit.pieceId);
+          if (piece) {
+            const id = `curv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+            // Повторный клик в ту же точку контура фиксирует длину ВСЕГО текущего сегмента (горловины, проймы и т.д.)
+            const measured =
+              distanceBetween(pendingCurvStart.worldPoint, hit.worldPoint) < 1.8
+                ? buildFullSegmentMeasurement(
+                    piece,
+                    pendingCurvStart.contourKind,
+                    pendingCurvStart.segmentIndex,
+                    id,
+                  )
+                : measureContourSubArc(
+                    piece,
+                    pendingCurvStart.contourKind,
+                    pendingCurvStart,
+                    hit,
+                    id,
+                  );
+            if (measured.arcLengthMm > 0.2) {
+              setCurvArcs((prev) => [...prev, measured]);
+            }
+          }
+          setPendingCurvStart(null);
+        }
       }
     }
   };
@@ -792,6 +1172,48 @@ export function PatternViewport({
             {truingMode ? '← К раскладке A4' : '📐 Проверка швов'}
           </button>
 
+          <button
+            type="button"
+            onClick={() => switchMeasureTool('ruler')}
+            className={`cursor-pointer rounded-md px-2.5 py-1 font-semibold transition ${
+              measureTool === 'ruler'
+                ? 'bg-sky-600 text-white shadow-2xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+            title="Измерение расстояний по прямой между любыми двумя точками с магнитной привязкой к узлам и надсечкам"
+          >
+            📏 Линейка
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchMeasureTool('curvimeter')}
+            className={`cursor-pointer rounded-md px-2.5 py-1 font-semibold transition ${
+              measureTool === 'curvimeter'
+                ? 'bg-teal-600 text-white shadow-2xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+            title="Курвиметр портного: точное измерение длины кривой или любого участка дуги между двумя точками"
+          >
+            〰 Курвиметр
+          </button>
+
+          {(rulerLines.length > 0 || curvArcs.length > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                setRulerLines([]);
+                setCurvArcs([]);
+                setPendingRulerStart(null);
+                setPendingCurvStart(null);
+              }}
+              className="cursor-pointer rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+              title="Удалить все размерные линии и дуги с холста"
+            >
+              ✕ Очистить замеры ({rulerLines.length + curvArcs.length})
+            </button>
+          )}
+
           {!ghostSnapshot ? (
             <button
               type="button"
@@ -832,7 +1254,126 @@ export function PatternViewport({
               </button>
             </div>
           )}
+
+          {activeOverridesCount > 0 && (
+            <button
+              type="button"
+              onClick={onResetAllCurves}
+              className="cursor-pointer rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 transition hover:bg-amber-100"
+              title="Вернуть все отредактированные вручную кривые Безье к базовой параметрической форме"
+            >
+              ↺ Сбросить кривые ({activeOverridesCount})
+            </button>
+          )}
         </div>
+
+        {/* Живая плашка инструментов «Линейка» и «Курвиметр» */}
+        {measureTool !== 'none' && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-white/95 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm backdrop-blur-xs">
+            {measureTool === 'ruler' ? (
+              <>
+                <strong className="text-sky-800">📏 Линейка:</strong>
+                {pendingRulerStart && hoverWorldPt ? (
+                  <span className="font-mono font-semibold text-sky-900">
+                    {distanceBetween(pendingRulerStart.point, hoverWorldPt).toFixed(1)} мм (
+                    {(distanceBetween(pendingRulerStart.point, hoverWorldPt) / 10).toFixed(2)}{' '}
+                    см) • ΔX={Math.abs(hoverWorldPt.x - pendingRulerStart.point.x).toFixed(1)}{' '}
+                    ΔY={Math.abs(hoverWorldPt.y - pendingRulerStart.point.y).toFixed(1)} мм —
+                    кликните 2-ю точку
+                  </span>
+                ) : (
+                  <span>
+                    кликните 1-ю и 2-ю точку (автомагнит к узлам и надсечкам •{' '}
+                    <kbd className="rounded border border-slate-300 bg-slate-100 px-1 font-mono text-[10px]">
+                      Alt
+                    </kbd>{' '}
+                    без магнита •{' '}
+                    <kbd className="rounded border border-slate-300 bg-slate-100 px-1 font-mono text-[10px]">
+                      Esc
+                    </kbd>{' '}
+                    выход)
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <strong className="text-teal-800">〰 Курвиметр:</strong>
+                {pendingCurvStart ? (
+                  <span className="font-medium text-teal-900">
+                    Точка А зафиксирована — ведите вдоль контура и кликните точку Б (или кликните в ту же точку для замера всего среза)
+                  </span>
+                ) : hoverContourHit ? (
+                  <span className="font-mono font-semibold text-teal-900">
+                    {humanizeSegmentLabel(hoverContourHit.segmentLabel)}:{' '}
+                    {hoverContourHit.singleSegmentLengthMm.toFixed(1)} мм (
+                    {(hoverContourHit.singleSegmentLengthMm / 10).toFixed(2)} см) — кликните 2
+                    точки для участка дуги
+                  </span>
+                ) : (
+                  <span>
+                    наведите на любой срез и кликните начало и конец измеряемой дуги (
+                    <kbd className="rounded border border-slate-300 bg-slate-100 px-1 font-mono text-[10px]">
+                      Esc
+                    </kbd>{' '}
+                    выход)
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Живая подсказка САПР-редактора кривых Безье + переключатель Свободно / Строго 90° */}
+        {layers.showBezierDebug && !truingMode && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-orange-200 bg-white/95 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm backdrop-blur-xs">
+            <button
+              type="button"
+              onClick={() => setStrict90LockMode((prev) => !prev)}
+              className={`cursor-pointer rounded px-2 py-0.5 font-semibold transition ${
+                strict90LockMode
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-orange-100 text-orange-900 hover:bg-orange-200'
+              }`}
+              title="Переключить режим перемещения рычагов Безье"
+            >
+              {strict90LockMode ? '🔒 Строго по лучу 90°' : '🧲 Свободно (магнит 90°)'}
+            </button>
+
+            {livePreview ? (
+              <div className="flex items-center gap-2 font-mono font-semibold text-orange-900">
+                <span>
+                  🎯 {livePreview.overrideKey} ({livePreview.handle.toUpperCase()}):{' '}
+                  {Math.hypot(
+                    livePreview.localVec.x,
+                    livePreview.localVec.y,
+                  ).toFixed(1)}{' '}
+                  мм
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${
+                    livePreview.isLocked90 || livePreview.isMagnetSnapped
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {livePreview.isLocked90
+                    ? 'Рельс 90°'
+                    : livePreview.isMagnetSnapped
+                      ? '✓ Магнит 90°'
+                      : 'Свободный 2D'}
+                </span>
+              </div>
+            ) : (
+              <span>
+                Тяните оранжевые точки мышью без клавиш (
+                <kbd className="rounded border border-slate-300 bg-slate-100 px-1 font-mono text-[10px]">
+                  Shift
+                </kbd>{' '}
+                — рельс 90° • двойной клик — сброс точки)
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Сводка разницы в мм при активном «Призраке» */}
         {ghostSnapshot && ghostDiff && !truingMode && (
@@ -973,7 +1514,12 @@ export function PatternViewport({
 
       {/* Главный интерактивный SVG-холст */}
       <svg
-        className="h-full w-full cursor-grab active:cursor-grabbing"
+        ref={svgRef}
+        className={`h-full w-full ${
+          measureTool !== 'none'
+            ? 'cursor-crosshair'
+            : 'cursor-grab active:cursor-grabbing'
+        }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -1142,13 +1688,46 @@ export function PatternViewport({
 
               {/* 2. Слой деталей лекал */}
               {canvas.pieces.map((piece) => {
+                const pieceRot = piece.rotationDeg ?? 0;
+
+                // Если прямо сейчас тянется рычаг Безье на этой детали — мгновенно подменяем его в SVG без пересчета Clipper2!
+                const displaySeamContour: Contour = livePreview
+                  ? {
+                      ...piece.seamContour,
+                      segments: piece.seamContour.segments.map((seg) => {
+                        if (seg.kind !== 'cubic') return seg;
+                        const ovKey = normalizeOverrideKey(seg.label);
+                        if (ovKey !== livePreview.overrideKey) return seg;
+                        const rotDelta = forwardRotateVector(
+                          livePreview.localVec,
+                          pieceRot,
+                        );
+                        return livePreview.handle === 'c1'
+                          ? {
+                              ...seg,
+                              c1: {
+                                x: seg.p0.x + rotDelta.x,
+                                y: seg.p0.y + rotDelta.y,
+                              },
+                            }
+                          : {
+                              ...seg,
+                              c2: {
+                                x: seg.p3.x + rotDelta.x,
+                                y: seg.p3.y + rotDelta.y,
+                              },
+                            };
+                      }),
+                    }
+                  : piece.seamContour;
+
                 // Находим соответствующую деталь в снимке «Призрака» и поворачиваем под текущий угол детали
                 const rawGhostPiece =
                   ghostSnapshot && showGhostLayer
                     ? ghostSnapshot.bundle.pieces.find((gp) => gp.id === piece.id)
                     : undefined;
                 const alignedGhostPiece = rawGhostPiece
-                  ? rotatePatternPiece(rawGhostPiece, piece.rotationDeg ?? 0)
+                  ? rotatePatternPiece(rawGhostPiece, pieceRot)
                   : undefined;
 
                 return (
@@ -1178,19 +1757,20 @@ export function PatternViewport({
                           stroke="#0f172a"
                           strokeWidth={invStroke(1.75, 0.5)}
                           strokeLinejoin="round"
+                          opacity={livePreview ? 0.45 : 1}
                         />
                         <path
-                          d={contourToSvgPath(piece.seamContour, piece.origin)}
+                          d={contourToSvgPath(displaySeamContour, piece.origin)}
                           fill="none"
                           stroke="#2563eb"
-                          strokeWidth={invStroke(1.15, 0.3)}
-                          strokeDasharray="5 3.5"
+                          strokeWidth={invStroke(livePreview ? 1.8 : 1.15, 0.35)}
+                          strokeDasharray={livePreview ? undefined : '5 3.5'}
                           strokeLinejoin="round"
                         />
                       </>
                     ) : (
                       <path
-                        d={contourToSvgPath(piece.seamContour, piece.origin)}
+                        d={contourToSvgPath(displaySeamContour, piece.origin)}
                         fill="rgba(37, 99, 235, 0.055)"
                         stroke="#0f172a"
                         strokeWidth={invStroke(1.75, 0.5)}
@@ -1209,10 +1789,30 @@ export function PatternViewport({
                         invStroke,
                       )}
 
-                    {/* 5. Отладка контрольных точек Безье */}
+                    {/* 5. Живой САПР-редактор контрольных точек и рычагов кривых Безье */}
                     {layers.showBezierDebug &&
-                      piece.seamContour.segments.map((seg, idx) => {
+                      displaySeamContour.segments.map((seg, idx) => {
                         if (seg.kind !== 'cubic') return null;
+                        const overrideKey = normalizeOverrideKey(seg.label);
+                        const basePiece = baseBundle.pieces.find(
+                          (bp) => bp.id === piece.id,
+                        );
+                        const rawBaseSeg = basePiece?.seamContour.segments[idx];
+                        const baseSeg =
+                          rawBaseSeg && rawBaseSeg.kind === 'cubic' ? rawBaseSeg : seg;
+                        const ovEntry = overrideKey
+                          ? bundle.fit.curveOverrides?.[overrideKey]
+                          : undefined;
+                        const isLiveThisSeg =
+                          Boolean(livePreview) &&
+                          livePreview?.overrideKey === overrideKey;
+                        const isC1Edited =
+                          Boolean(ovEntry?.c1Vec) ||
+                          (isLiveThisSeg && livePreview?.handle === 'c1');
+                        const isC2Edited =
+                          Boolean(ovEntry?.c2Vec) ||
+                          (isLiveThisSeg && livePreview?.handle === 'c2');
+
                         const p0 = {
                           x: piece.origin.x + seg.p0.x,
                           y: piece.origin.y + seg.p0.y,
@@ -1234,27 +1834,108 @@ export function PatternViewport({
                           4.0 / Math.max(0.2, transform.scale),
                         );
                         const rCtrl = Math.max(
-                          1.9,
-                          3.3 / Math.max(0.2, transform.scale),
+                          2.4,
+                          4.4 / Math.max(0.2, transform.scale),
                         );
+                        const rHit = Math.max(
+                          5.5,
+                          12.0 / Math.max(0.2, transform.scale),
+                        );
+
+                        // Опорный зеленый пунктирный луч 90° рисуется во время активного перетаскивания этого рычага
+                        let guide90RayEnd: Point | null = null;
+                        let guide90Anchor: Point | null = null;
+                        if (isLiveThisSeg && livePreview) {
+                          const baseLocalVec =
+                            livePreview.handle === 'c1'
+                              ? {
+                                  x: baseSeg.c1.x - baseSeg.p0.x,
+                                  y: baseSeg.c1.y - baseSeg.p0.y,
+                                }
+                              : {
+                                  x: baseSeg.c2.x - baseSeg.p3.x,
+                                  y: baseSeg.c2.y - baseSeg.p3.y,
+                                };
+                          const bLen = Math.hypot(baseLocalVec.x, baseLocalVec.y);
+                          if (bLen > 1e-3) {
+                            const worldRayVec = forwardRotateVector(
+                              {
+                                x: (baseLocalVec.x / bLen) * 180,
+                                y: (baseLocalVec.y / bLen) * 180,
+                              },
+                              pieceRot,
+                            );
+                            guide90Anchor = livePreview.handle === 'c1' ? p0 : p3;
+                            guide90RayEnd = {
+                              x: guide90Anchor.x + worldRayVec.x,
+                              y: guide90Anchor.y + worldRayVec.y,
+                            };
+                          }
+                        }
+
+                        const startHandleDrag = (
+                          e: React.PointerEvent<SVGCircleElement>,
+                          which: 'c1' | 'c2',
+                        ) => {
+                          if (e.button !== 0 || !overrideKey) return;
+                          e.stopPropagation();
+                          e.preventDefault();
+                          svgRef.current?.setPointerCapture(e.pointerId);
+                          const anchor = which === 'c1' ? p0 : p3;
+                          const currPt = which === 'c1' ? c1 : c2;
+                          const initLocalVec = inverseRotateVector(
+                            {
+                              x: currPt.x - anchor.x,
+                              y: currPt.y - anchor.y,
+                            },
+                            pieceRot,
+                          );
+                          bezierDragRef.current = {
+                            pointerId: e.pointerId,
+                            overrideKey,
+                            handle: which,
+                            anchorWorld: anchor,
+                            rotationDeg: pieceRot,
+                            baseSegUnrotated: baseSeg,
+                            latestLocalVec: initLocalVec,
+                          };
+                          setLivePreview({
+                            overrideKey,
+                            handle: which,
+                            localVec: initLocalVec,
+                            isLocked90: strict90LockMode,
+                            isMagnetSnapped: false,
+                          });
+                        };
 
                         return (
                           <g key={`${piece.id}-bezier-debug-${idx}`}>
+                            {guide90Anchor && guide90RayEnd && (
+                              <line
+                                x1={guide90Anchor.x}
+                                y1={guide90Anchor.y}
+                                x2={guide90RayEnd.x}
+                                y2={guide90RayEnd.y}
+                                stroke="#16a34a"
+                                strokeWidth={invStroke(1.3, 0.35)}
+                                strokeDasharray="4 3"
+                              />
+                            )}
                             <line
                               x1={p0.x}
                               y1={p0.y}
                               x2={c1.x}
                               y2={c1.y}
-                              stroke="#ea580c"
-                              strokeWidth={invStroke(1.2, 0.35)}
+                              stroke={isC1Edited ? '#d97706' : '#ea580c'}
+                              strokeWidth={invStroke(isC1Edited ? 1.8 : 1.2, 0.35)}
                             />
                             <line
                               x1={p3.x}
                               y1={p3.y}
                               x2={c2.x}
                               y2={c2.y}
-                              stroke="#ea580c"
-                              strokeWidth={invStroke(1.2, 0.35)}
+                              stroke={isC2Edited ? '#d97706' : '#ea580c'}
+                              strokeWidth={invStroke(isC2Edited ? 1.8 : 1.2, 0.35)}
                             />
                             <circle
                               cx={p0.x}
@@ -1272,22 +1953,54 @@ export function PatternViewport({
                               stroke="#ffffff"
                               strokeWidth={invStroke(0.9, 0.25)}
                             />
+
+                            {/* Рычаг C1 (перетаскиваемый мышью) */}
                             <circle
                               cx={c1.x}
                               cy={c1.y}
-                              r={rCtrl}
-                              fill="#ea580c"
-                              stroke="#ffffff"
-                              strokeWidth={invStroke(0.8, 0.2)}
+                              r={isC1Edited ? rCtrl * 1.18 : rCtrl}
+                              fill={isC1Edited ? '#f59e0b' : '#ea580c'}
+                              stroke={isC1Edited ? '#0f172a' : '#ffffff'}
+                              strokeWidth={invStroke(1.1, 0.25)}
                             />
+                            {overrideKey && (
+                              <circle
+                                cx={c1.x}
+                                cy={c1.y}
+                                r={rHit}
+                                fill="transparent"
+                                className="cursor-pointer"
+                                onPointerDown={(e) => startHandleDrag(e, 'c1')}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  onResetSingleCurveHandle(overrideKey, 'c1');
+                                }}
+                              />
+                            )}
+
+                            {/* Рычаг C2 (перетаскиваемый мышью) */}
                             <circle
                               cx={c2.x}
                               cy={c2.y}
-                              r={rCtrl}
-                              fill="#ea580c"
-                              stroke="#ffffff"
-                              strokeWidth={invStroke(0.8, 0.2)}
+                              r={isC2Edited ? rCtrl * 1.18 : rCtrl}
+                              fill={isC2Edited ? '#f59e0b' : '#ea580c'}
+                              stroke={isC2Edited ? '#0f172a' : '#ffffff'}
+                              strokeWidth={invStroke(1.1, 0.25)}
                             />
+                            {overrideKey && (
+                              <circle
+                                cx={c2.x}
+                                cy={c2.y}
+                                r={rHit}
+                                fill="transparent"
+                                className="cursor-pointer"
+                                onPointerDown={(e) => startHandleDrag(e, 'c2')}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  onResetSingleCurveHandle(overrideKey, 'c2');
+                                }}
+                              />
+                            )}
                           </g>
                         );
                       })}
@@ -1296,6 +2009,290 @@ export function PatternViewport({
               })}
             </>
           )}
+
+          {/* 6. Слой измерений портного: «Линейка» и «Курвиметр» (работает и на раскладке A4, и в «Проверке швов») */}
+          <g>
+            {/* Подсветка сегмента или живой дуги Курвиметра до второго клика */}
+            {measureTool === 'curvimeter' &&
+              (() => {
+                if (pendingCurvStart && hoverContourHit && hoverContourHit.pieceId === pendingCurvStart.pieceId) {
+                  const piece = measurablePieces.find(
+                    (p) => p.id === pendingCurvStart.pieceId,
+                  );
+                  if (!piece) return null;
+                  const previewArc =
+                    distanceBetween(
+                      pendingCurvStart.worldPoint,
+                      hoverContourHit.worldPoint,
+                    ) < 1.8
+                      ? buildFullSegmentMeasurement(
+                          piece,
+                          pendingCurvStart.contourKind,
+                          pendingCurvStart.segmentIndex,
+                          'preview',
+                        )
+                      : measureContourSubArc(
+                          piece,
+                          pendingCurvStart.contourKind,
+                          pendingCurvStart,
+                          hoverContourHit,
+                          'preview',
+                        );
+                  return (
+                    <g className="pointer-events-none">
+                      <path
+                        d={segmentsChainToSvgPath(previewArc.worldSegments)}
+                        fill="none"
+                        stroke="#0d9488"
+                        strokeWidth={invStroke(4.5, 1.4)}
+                        strokeLinecap="round"
+                      />
+                      <circle
+                        cx={pendingCurvStart.worldPoint.x}
+                        cy={pendingCurvStart.worldPoint.y}
+                        r={Math.max(3, 5.5 / Math.max(0.25, transform.scale))}
+                        fill="#0f766e"
+                        stroke="#ffffff"
+                        strokeWidth={invStroke(1.2, 0.3)}
+                      />
+                      <circle
+                        cx={hoverContourHit.worldPoint.x}
+                        cy={hoverContourHit.worldPoint.y}
+                        r={Math.max(3, 5.5 / Math.max(0.25, transform.scale))}
+                        fill="#14b8a6"
+                        stroke="#ffffff"
+                        strokeWidth={invStroke(1.2, 0.3)}
+                      />
+                      <rect
+                        x={previewArc.midWorld.x - 54}
+                        y={previewArc.midWorld.y - 22}
+                        width={108}
+                        height={18}
+                        rx={4}
+                        fill="#0f766e"
+                      />
+                      <text
+                        x={previewArc.midWorld.x}
+                        y={previewArc.midWorld.y - 9.5}
+                        textAnchor="middle"
+                        fontSize={9.5}
+                        fontWeight={700}
+                        fill="#ffffff"
+                      >
+                        〰 {previewArc.arcLengthMm.toFixed(1)} мм (
+                        {(previewArc.arcLengthMm / 10).toFixed(2)} см)
+                      </text>
+                    </g>
+                  );
+                }
+
+                if (!pendingCurvStart && hoverContourHit) {
+                  const piece = measurablePieces.find(
+                    (p) => p.id === hoverContourHit.pieceId,
+                  );
+                  const contour =
+                    hoverContourHit.contourKind === 'cut'
+                      ? piece?.cutContour
+                      : piece?.seamContour;
+                  const seg = contour?.segments[hoverContourHit.segmentIndex];
+                  if (!piece || !seg) return null;
+                  return (
+                    <g className="pointer-events-none">
+                      <path
+                        d={segmentToSvgCmd(seg, piece.origin, true)}
+                        fill="none"
+                        stroke="#14b8a6"
+                        strokeWidth={invStroke(3.4, 1.1)}
+                        strokeLinecap="round"
+                        opacity={0.75}
+                      />
+                      <circle
+                        cx={hoverContourHit.worldPoint.x}
+                        cy={hoverContourHit.worldPoint.y}
+                        r={Math.max(2.8, 5 / Math.max(0.25, transform.scale))}
+                        fill="#0d9488"
+                        stroke="#ffffff"
+                        strokeWidth={invStroke(1.1, 0.3)}
+                      />
+                    </g>
+                  );
+                }
+                return null;
+              })()}
+
+            {/* Сохраненные дуги Курвиметра (клик по бейджу удаляет замер) */}
+            {curvArcs.map((arc) => (
+              <g key={arc.id}>
+                <path
+                  d={segmentsChainToSvgPath(arc.worldSegments)}
+                  fill="none"
+                  stroke="#0d9488"
+                  strokeWidth={invStroke(3.8, 1.2)}
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={arc.startWorld.x}
+                  cy={arc.startWorld.y}
+                  r={Math.max(2.6, 4.5 / Math.max(0.25, transform.scale))}
+                  fill="#0f766e"
+                  stroke="#ffffff"
+                  strokeWidth={invStroke(1, 0.25)}
+                />
+                <circle
+                  cx={arc.endWorld.x}
+                  cy={arc.endWorld.y}
+                  r={Math.max(2.6, 4.5 / Math.max(0.25, transform.scale))}
+                  fill="#0f766e"
+                  stroke="#ffffff"
+                  strokeWidth={invStroke(1, 0.25)}
+                />
+                <g
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCurvArcs((prev) => prev.filter((item) => item.id !== arc.id));
+                  }}
+                >
+                  <title>Нажмите, чтобы удалить этот замер дуги</title>
+                  <rect
+                    x={arc.midWorld.x - 56}
+                    y={arc.midWorld.y - 10}
+                    width={112}
+                    height={19}
+                    rx={4}
+                    fill="#f0fdfa"
+                    stroke="#0d9488"
+                    strokeWidth={invStroke(1.2, 0.35)}
+                  />
+                  <text
+                    x={arc.midWorld.x}
+                    y={arc.midWorld.y + 3}
+                    textAnchor="middle"
+                    fontSize={9.2}
+                    fontWeight={700}
+                    fill="#115e59"
+                  >
+                    〰 {arc.arcLengthMm.toFixed(1)} мм ({(arc.arcLengthMm / 10).toFixed(2)} см)
+                  </text>
+                </g>
+              </g>
+            ))}
+
+            {/* Живая тянущаяся линия Линейки до второго клика */}
+            {measureTool === 'ruler' && pendingRulerStart && hoverWorldPt && (
+              <g className="pointer-events-none">
+                <line
+                  x1={pendingRulerStart.point.x}
+                  y1={pendingRulerStart.point.y}
+                  x2={hoverWorldPt.x}
+                  y2={hoverWorldPt.y}
+                  stroke="#0284c7"
+                  strokeWidth={invStroke(2.2, 0.65)}
+                  strokeDasharray="5 3"
+                />
+                <circle
+                  cx={pendingRulerStart.point.x}
+                  cy={pendingRulerStart.point.y}
+                  r={Math.max(2.8, 5 / Math.max(0.25, transform.scale))}
+                  fill="#0284c7"
+                  stroke="#ffffff"
+                  strokeWidth={invStroke(1, 0.25)}
+                />
+                <rect
+                  x={(pendingRulerStart.point.x + hoverWorldPt.x) / 2 - 54}
+                  y={(pendingRulerStart.point.y + hoverWorldPt.y) / 2 - 22}
+                  width={108}
+                  height={18}
+                  rx={4}
+                  fill="#0369a1"
+                />
+                <text
+                  x={(pendingRulerStart.point.x + hoverWorldPt.x) / 2}
+                  y={(pendingRulerStart.point.y + hoverWorldPt.y) / 2 - 9.5}
+                  textAnchor="middle"
+                  fontSize={9.5}
+                  fontWeight={700}
+                  fill="#ffffff"
+                >
+                  {distanceBetween(pendingRulerStart.point, hoverWorldPt).toFixed(1)} мм (
+                  {(distanceBetween(pendingRulerStart.point, hoverWorldPt) / 10).toFixed(2)} см)
+                </text>
+              </g>
+            )}
+
+            {/* Сохраненные размерные линии Линейки (клик по бейджу удаляет замер) */}
+            {rulerLines.map((rl) => (
+              <g key={rl.id}>
+                <line
+                  x1={rl.start.x}
+                  y1={rl.start.y}
+                  x2={rl.end.x}
+                  y2={rl.end.y}
+                  stroke="#0284c7"
+                  strokeWidth={invStroke(2.1, 0.6)}
+                />
+                <circle
+                  cx={rl.start.x}
+                  cy={rl.start.y}
+                  r={Math.max(2.5, 4.4 / Math.max(0.25, transform.scale))}
+                  fill="#0284c7"
+                  stroke="#ffffff"
+                  strokeWidth={invStroke(1, 0.25)}
+                />
+                <circle
+                  cx={rl.end.x}
+                  cy={rl.end.y}
+                  r={Math.max(2.5, 4.4 / Math.max(0.25, transform.scale))}
+                  fill="#0284c7"
+                  stroke="#ffffff"
+                  strokeWidth={invStroke(1, 0.25)}
+                />
+                <g
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRulerLines((prev) => prev.filter((item) => item.id !== rl.id));
+                  }}
+                >
+                  <title>Нажмите, чтобы удалить этот замер</title>
+                  <rect
+                    x={rl.midpoint.x - 55}
+                    y={rl.midpoint.y - 10}
+                    width={110}
+                    height={19}
+                    rx={4}
+                    fill="#f0f9ff"
+                    stroke="#0284c7"
+                    strokeWidth={invStroke(1.2, 0.35)}
+                  />
+                  <text
+                    x={rl.midpoint.x}
+                    y={rl.midpoint.y + 3}
+                    textAnchor="middle"
+                    fontSize={9.2}
+                    fontWeight={700}
+                    fill="#0c4a6e"
+                  >
+                    📏 {rl.distanceMm.toFixed(1)} мм ({(rl.distanceMm / 10).toFixed(2)} см)
+                  </text>
+                </g>
+              </g>
+            ))}
+
+            {/* Индикатор магнитной привязки к узлу или надсечке */}
+            {measureTool !== 'none' && hoverSnapPt && (
+              <g className="pointer-events-none">
+                <circle
+                  cx={hoverSnapPt.point.x}
+                  cy={hoverSnapPt.point.y}
+                  r={Math.max(4.5, 8.5 / Math.max(0.25, transform.scale))}
+                  fill="rgba(16, 185, 129, 0.18)"
+                  stroke="#059669"
+                  strokeWidth={invStroke(1.8, 0.5)}
+                />
+              </g>
+            )}
+          </g>
         </g>
       </svg>
     </div>

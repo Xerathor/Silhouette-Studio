@@ -1,7 +1,10 @@
+import { sanitizeCurveOverrides } from '../core/geometry/curveOverrides';
 import type {
   FabricPresetId,
+  NecklineShape,
   PrintOptions,
   SilhouetteMode,
+  SleeveStyle,
   TshirtFitOptions,
   TshirtMeasurements,
 } from '../core/types';
@@ -64,6 +67,9 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
     if (isFiniteNumber(m.chestHalfWidth) && m.chestHalfWidth > 0) {
       measurements.chestHalfWidth = m.chestHalfWidth;
     }
+    if (isFiniteNumber(m.wrist) && m.wrist > 0) {
+      measurements.wrist = m.wrist;
+    }
 
     const printOptions: PrintOptions = {
       ...PRINT_DEFAULT,
@@ -97,6 +103,36 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
       fab === 'custom'
     ) {
       mergedFit.fabricPreset = fab as FabricPresetId;
+    }
+    const cleanOverrides = sanitizeCurveOverrides(f.curveOverrides);
+    if (cleanOverrides) {
+      mergedFit.curveOverrides = cleanOverrides;
+    }
+    if (
+      f.necklineShape === 'crew' ||
+      f.necklineShape === 'v_neck' ||
+      f.necklineShape === 'boat'
+    ) {
+      mergedFit.necklineShape = f.necklineShape as NecklineShape;
+    }
+    if (
+      f.sleeveStyle === 'short' ||
+      f.sleeveStyle === 'three_quarter' ||
+      f.sleeveStyle === 'long_cuff'
+    ) {
+      mergedFit.sleeveStyle = f.sleeveStyle as SleeveStyle;
+    }
+    if (isFiniteNumber(f.cuffFinishedHeight) && f.cuffFinishedHeight > 0) {
+      mergedFit.cuffFinishedHeight = f.cuffFinishedHeight;
+    }
+    if (typeof f.chestPocket === 'boolean') {
+      mergedFit.chestPocket = f.chestPocket;
+    }
+    if (isFiniteNumber(f.sideSlitHeightMm) && f.sideSlitHeightMm >= 0) {
+      mergedFit.sideSlitHeightMm = f.sideSlitHeightMm;
+    }
+    if (isFiniteNumber(f.bustDartDepthMm) && f.bustDartDepthMm >= 0) {
+      mergedFit.bustDartDepthMm = f.bustDartDepthMm;
     }
 
     return {
