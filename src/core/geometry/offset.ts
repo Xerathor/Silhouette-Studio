@@ -35,6 +35,7 @@ import {
 export interface OffsetOptions {
   seamAllowance: number;
   hemAllowance: number;
+  placketAllowance?: number;
   sampleStepMm?: number;
   miterLimitRatio?: number;
 }
@@ -51,8 +52,12 @@ interface DirectedChord {
 const CLIPPER_PRECISION = 4;
 
 function allowanceForEdge(edgeType: EdgeType, options: OffsetOptions): number {
-  if (edgeType === 'fold') return 0;
+  if (edgeType === 'fold' || edgeType === 'binding') return 0;
   if (edgeType === 'hem') return Math.max(0, options.hemAllowance);
+  if (edgeType === 'placket') {
+    if (options.seamAllowance <= 1e-6 && options.hemAllowance <= 1e-6) return 0;
+    return Math.max(0, options.placketAllowance ?? 15);
+  }
   return Math.max(0, options.seamAllowance);
 }
 

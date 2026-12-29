@@ -40,6 +40,25 @@ export const MY_SIZE_PRESET: TshirtMeasurements = {
   armscyeDepth: 270,
 };
 
+/**
+ * Детский пресет «Ребёнок 62 см (1–3 мес.)» по ГОСТ 62 (TZ_Baby_62.md, раздел 3.1):
+ * округлый животик (От=450 >= Ог=440), подгузник (Об=450), почти прямые плечи (196 / скос 14),
+ * глубина проймы 110 мм, короткий рукав 85 мм (или 205 мм длинный), контрольный обхват головы 400 мм.
+ */
+export const BABY_62_PRESET: TshirtMeasurements = {
+  chest: 440,
+  waist: 450,
+  hip: 450,
+  neck: 220,
+  headCircumference: 400,
+  shoulderWidth: 196,
+  shoulderSlope: 14,
+  garmentLength: 280,
+  bicep: 145,
+  sleeveLength: 85,
+  armscyeDepth: 110,
+};
+
 export interface FabricPresetDefinition {
   id: Exclude<FabricPresetId, 'custom'>;
   name: string;
@@ -92,6 +111,16 @@ export const FABRIC_PRESETS: FabricPresetDefinition[] = [
     neckbandStretchFactor: 0.84,
     sleeveCapEasePercent: 1.2,
   },
+  {
+    id: 'baby_cotton',
+    name: 'Интерлок / Кулирка 100% хлопок (детский)',
+    description: 'Мягкий детский трикотаж, деликатная рибана без стягивания (К=0.85)',
+    chestEase: 50,
+    bellyEase: 40,
+    bicepEase: 40,
+    neckbandStretchFactor: 0.85,
+    sleeveCapEasePercent: 1.0,
+  },
 ];
 
 export const FIT_DEFAULT: TshirtFitOptions = {
@@ -131,6 +160,33 @@ export const MY_SIZE_FIT: TshirtFitOptions = {
   neckbandStretchFactor: 0.85,
   silhouetteMode: 'a_line',
   shoulderShiftForward: 0,
+};
+
+/**
+ * Настройки посадки и припусков для пресета «Ребёнок 62 см (1–3 мес.)» (TZ_Baby_62.md, разделы 3.2–4):
+ * - Полуобхват изделия под проймой и по низу = 24.5 см (Ог 440+50=490, От/Об 450+40=490), прямой силуэт, баланс переда 0 мм;
+ * - Полуширина горловины 58 мм (220/6 + 21.33 ≈ 58.0 мм), росток 20 мм, глубина переда 52 мм, готовая бейка 12 мм (К=0.85);
+ * - Тонкие детские припуски: стачные швы 7 мм (4-ниточный оверлок), подгибка низа 15 мм;
+ * - По умолчанию включена застёжка на 2 кнопки Ø9 мм по левому плечу (детали стана в разворот + открытая бейка).
+ */
+export const BABY_62_FIT: TshirtFitOptions = {
+  ...FIT_DEFAULT,
+  chestEase: 50,
+  bellyEase: 40,
+  bicepEase: 40,
+  frontHemDrop: 0,
+  neckWidthExtra: 21.3,
+  frontNeckDepth: 52,
+  backNeckDepth: 20,
+  neckbandFinishedWidth: 12,
+  neckbandStretchFactor: 0.85,
+  sleeveCapEasePercent: 1.0,
+  seamAllowance: 7,
+  hemAllowance: 15,
+  silhouetteMode: 'straight',
+  shoulderShiftForward: 0,
+  fabricPreset: 'baby_cotton',
+  shoulderConstruction: 'left_shoulder_snaps',
 };
 
 export const PRINT_DEFAULT: PrintOptions = {

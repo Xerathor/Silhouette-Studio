@@ -351,7 +351,8 @@ function packVariantsTileAware(
       chosenCol = 0;
       chosenRow = 0;
     } else {
-      const stepScan = 3; // шаг 24 мм + точные границы листов A4
+      const isCompactGrid = maxCols * maxRows <= 6500;
+      const stepScan = isCompactGrid ? 1 : 3; // точный шаг 8 мм на компактных детских сетках, 24 мм на крупных взрослых
       const candXs: number[] = [0];
       for (let gx = stepScan; gx <= maxStartCol; gx += stepScan) candXs.push(gx);
       for (let tc = 1; tc < tileColsCount; tc += 1) {
@@ -812,12 +813,22 @@ function packPatternPiecesAutoNested(
   nestGapMm: number,
 ): PackedCanvas {
   const includeSA = printOptions.includeSeamAllowance;
-  // При NEST_CELL_MM = 8 и gapRadiusCells = 2 гарантируется истинный зазор >= 8-12 мм между контурами реза
-  const gapRadiusCells = Math.max(2, Math.ceil(nestGapMm / NEST_CELL_MM));
+  const maxPieceDimMm = Math.max(
+    0,
+    ...pieces.map((p) => {
+      const b = getEffectiveLocalBox(p, includeSA);
+      return Math.max(b.width, b.height);
+    }),
+  );
+  const isCompactBundle = maxPieceDimMm > 0 && maxPieceDimMm <= 420;
+  // На компактных детских лекалах (62 см) зазор 1 ячейка (~8 мм), на взрослых — >= 2 ячеек (~12-16 мм)
+  const gapRadiusCells = isCompactBundle
+    ? 1
+    : Math.max(2, Math.ceil(nestGapMm / NEST_CELL_MM));
 
   const allowedRotationsForPiece = (piece: PatternPiece): RotationDeg[] => {
     if (piece.id === 'front') return [0, 90];
-    if (piece.id === 'back') return [0, 180, 270];
+    if (piece.id === 'back') return isCompactBundle ? [0, 90, 180, 270] : [0, 180, 270];
     if (piece.id === 'sleeve') return [0, 90, 270];
     if (piece.id === 'neckband') return [0, 90];
     return [0, 90];
@@ -842,9 +853,11 @@ function packPatternPiecesAutoNested(
     const rots =
       pieces.length <= 4
         ? variantCache[idx].rots
-        : idx < 4
+        : isCompactBundle && pieces.length <= 6
           ? variantCache[idx].rots.slice(0, 2)
-          : [0 as RotationDeg];
+          : idx < 4
+            ? variantCache[idx].rots.slice(0, 2)
+            : [0 as RotationDeg];
     for (const r of rots) {
       current.push(r);
       buildTuples(idx + 1, current);
@@ -858,15 +871,28 @@ function packPatternPiecesAutoNested(
   const stepX = Math.max(60, tileW - Math.max(0, printOptions.overlapMm));
   const stepY = Math.max(60, tileH - Math.max(0, printOptions.overlapMm));
 
-  const targetGridBoxes: Array<{ cols: number; rows: number }> = [
-    { cols: 4, rows: 4 },
-    { cols: 5, rows: 4 },
-    { cols: 4, rows: 5 },
-    { cols: 3, rows: 6 },
-    { cols: 4, rows: 6 },
-    { cols: 5, rows: 5 },
-    { cols: 5, rows: 6 },
-  ];
+  const targetGridBoxes: Array<{ cols: number; rows: number }> = isCompactBundle
+    ? [
+        { cols: 2, rows: 1 },
+        { cols: 1, rows: 2 },
+        { cols: 2, rows: 2 },
+        { cols: 3, rows: 1 },
+        { cols: 1, rows: 3 },
+        { cols: 3, rows: 2 },
+        { cols: 2, rows: 3 },
+        { cols: 3, rows: 3 },
+        { cols: 4, rows: 3 },
+        { cols: 4, rows: 4 },
+      ]
+    : [
+        { cols: 4, rows: 4 },
+        { cols: 5, rows: 4 },
+        { cols: 4, rows: 5 },
+        { cols: 3, rows: 6 },
+        { cols: 4, rows: 6 },
+        { cols: 5, rows: 5 },
+        { cols: 5, rows: 6 },
+      ];
 
   interface RawCandidate {
     placedPieces: PatternPiece[];
@@ -925,10 +951,10 @@ function packPatternPiecesAutoNested(
 
   const generalFinalists = allCandidates
     .sort((a, b) => a.occupiedTilesEst - b.occupiedTilesEst || a.area - b.area)
-    .slice(0, 5);
+    .slice(0, isCompactBundle ? 12 : 5);
 
-  // Добавляем кандидатов специализированной 4-колоночной укладки «валетом», сортируя по числу задетых листов A4!
-  const valetRaw = buildValetCandidates(pieces, printOptions, 4);
+  // Добавляем кандидатов специализированной 4-колоночной укладки «валетом» для взрослых комплектов
+  const valetRaw = isCompactBundle ? [] : buildValetCandidates(pieces, printOptions, 4);
   const valetSorted = valetRaw
     .sort((a, b) => a.estTiles - b.estTiles || a.widthMm * a.heightMm - b.widthMm * b.heightMm)
     .slice(0, 8)

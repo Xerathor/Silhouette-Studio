@@ -129,6 +129,73 @@ function drawPatternPieceOnTile(
     }
   }
 
+  // 2.6. Метки кнопок (кружки Ø9 мм с перекрестием на левом плече детских лекал)
+  if (piece.snapMarkers && piece.snapMarkers.length > 0) {
+    const snapColor: RgbColorTuple = { r: 0.78, g: 0.12, b: 0.36 };
+    for (const sm of piece.snapMarkers) {
+      const r = sm.diameterMm * 0.5;
+      const k = r * 0.55228475;
+      const cx = sm.center.x;
+      const cy = sm.center.y;
+      const circleContour = {
+        closed: true,
+        segments: [
+          {
+            kind: 'cubic' as const,
+            p0: { x: cx + r, y: cy },
+            c1: { x: cx + r, y: cy + k },
+            c2: { x: cx + k, y: cy + r },
+            p3: { x: cx, y: cy + r },
+            edgeType: 'seam' as const,
+          },
+          {
+            kind: 'cubic' as const,
+            p0: { x: cx, y: cy + r },
+            c1: { x: cx - k, y: cy + r },
+            c2: { x: cx - r, y: cy + k },
+            p3: { x: cx - r, y: cy },
+            edgeType: 'seam' as const,
+          },
+          {
+            kind: 'cubic' as const,
+            p0: { x: cx - r, y: cy },
+            c1: { x: cx - r, y: cy - k },
+            c2: { x: cx - k, y: cy - r },
+            p3: { x: cx, y: cy - r },
+            edgeType: 'seam' as const,
+          },
+          {
+            kind: 'cubic' as const,
+            p0: { x: cx, y: cy - r },
+            c1: { x: cx + k, y: cy - r },
+            c2: { x: cx + r, y: cy - k },
+            p3: { x: cx + r, y: cy },
+            edgeType: 'seam' as const,
+          },
+        ],
+      };
+      drawContourMm(page, mapper, circleContour, worldToPage, {
+        widthMm: 0.32,
+        color: snapColor,
+      });
+      const crossArm = r + 1.4;
+      drawVectorLineMm(
+        page,
+        mapper,
+        worldToPage({ x: cx - crossArm, y: cy }),
+        worldToPage({ x: cx + crossArm, y: cy }),
+        { widthMm: 0.25, color: snapColor },
+      );
+      drawVectorLineMm(
+        page,
+        mapper,
+        worldToPage({ x: cx, y: cy - crossArm }),
+        worldToPage({ x: cx, y: cy + crossArm }),
+        { widthMm: 0.25, color: snapColor },
+      );
+    }
+  }
+
   // 3. Линия долевой нити (вертикальная стрелка с наконечниками на обоих концах + ДОЛЕВАЯ)
   const gStart = worldToPage(piece.grainline.start);
   const gEnd = worldToPage(piece.grainline.end);
@@ -213,8 +280,9 @@ function drawPatternPieceOnTile(
       x: (piece.boundingBox.minX + piece.boundingBox.maxX) / 2 - 4,
       y: piece.boundingBox.minY + 14,
     });
+    const shortTitle = piece.id === 'cuff' ? 'Манжета' : 'Бейка';
     const shortLines = [
-      'Бейка',
+      shortTitle,
       piece.label.size,
       `${Math.round(piece.boundingBox.height)}×${Math.round(piece.boundingBox.width)}`,
       'мм',
@@ -222,7 +290,7 @@ function drawPatternPieceOnTile(
     shortLines.forEach((ln, idx) => {
       drawTextMm(page, mapper, ln, cx.x - 4, cx.y + idx * 4.2, {
         font: idx === 0 ? fonts.bold : fonts.regular,
-        sizePt: idx === 0 ? 7.2 : 6.2,
+        sizePt: idx === 0 ? 7.2 : 6.0,
         color: idx === 0 ? cutColor : markColor,
       });
     });
@@ -253,38 +321,55 @@ function drawPatternPieceOnTile(
       },
     );
   } else {
-    const labelAnchor = worldToPage(piece.label.position);
+    const minDim = Math.min(piece.boundingBox.width, piece.boundingBox.height);
+    const pdfScale = minDim < 120 ? 0.62 : minDim < 280 ? 0.72 : 1.0;
+    const clampedLocalX = Math.max(
+      piece.boundingBox.minX + 10,
+      Math.min(piece.label.position.x, piece.boundingBox.maxX - 75),
+    );
+    const clampedLocalY = Math.max(
+      piece.boundingBox.minY + 18,
+      Math.min(piece.label.position.y, piece.boundingBox.maxY - 22),
+    );
+    const labelAnchor = worldToPage({ x: clampedLocalX, y: clampedLocalY });
     drawTextMm(page, mapper, piece.label.title, labelAnchor.x, labelAnchor.y, {
       font: fonts.bold,
-      sizePt: 11,
+      sizePt: 11 * pdfScale,
       color: cutColor,
     });
     drawTextMm(
       page,
       mapper,
-      `Размер: ${piece.label.size} | ${piece.label.cutQuantity}`,
+      `${piece.label.size} | ${piece.label.cutQuantity}`,
       labelAnchor.x,
-      labelAnchor.y + 4.5,
+      labelAnchor.y + 4.2 * pdfScale,
       {
         font: fonts.regular,
-        sizePt: 8,
+        sizePt: 7.6 * pdfScale,
         color: markColor,
       },
     );
-    drawTextMm(page, mapper, piece.label.allowanceInfo, labelAnchor.x, labelAnchor.y + 8.5, {
-      font: fonts.regular,
-      sizePt: 7.5,
-      color: markColor,
-    });
+    drawTextMm(
+      page,
+      mapper,
+      piece.label.allowanceInfo,
+      labelAnchor.x,
+      labelAnchor.y + 8.0 * pdfScale,
+      {
+        font: fonts.regular,
+        sizePt: 7.2 * pdfScale,
+        color: markColor,
+      },
+    );
     drawTextMm(
       page,
       mapper,
       `Дата: ${piece.label.generatedDate}`,
       labelAnchor.x,
-      labelAnchor.y + 12.5,
+      labelAnchor.y + 11.8 * pdfScale,
       {
         font: fonts.regular,
-        sizePt: 7,
+        sizePt: 6.8 * pdfScale,
         color: { r: 0.4, g: 0.44, b: 0.5 },
       },
     );
@@ -433,17 +518,27 @@ function drawTitlePage(
 
   const m = input.measurements;
   const f = input.fit;
+  const frontForSnaps = input.canvas.pieces.find((p) => p.id === 'front');
+  const snapCount = frontForSnaps?.snapMarkers?.length ?? 2;
+  const shoulderModeText =
+    f.shoulderConstruction === 'left_shoulder_snaps'
+      ? `Кнопки на левом плече, ${snapCount} шт. Ø9 мм`
+      : f.shoulderConstruction === 'envelope'
+        ? `Амер. пройма (2×${f.envelopeOverlapMm ?? 18} мм, ${(f.envelopeNeckFinish ?? 'binding') === 'binding' ? 'окантовка' : 'бейка'})`
+        : 'Со сгибом';
+
   const tableRows: Array<[string, string]> = [
+    ['Размер / пресет', input.sizeLabel],
+    ['Режим плеча', shoulderModeText],
     ['Ог / От / Об', `${m.chest} / ${m.waist} / ${m.hip}`],
     ['Обхват шеи / плечи', `${m.neck} / ${m.shoulderWidth}`],
-    ['Обхват бицепса', `${m.bicep}`],
-    ['Длина изделия / рук.', `${m.garmentLength} / ${m.sleeveLength}`],
+    ['Длина изд. / рук. / биц.', `${m.garmentLength} / ${m.sleeveLength} / ${m.bicep}`],
     ['Прибавки Ог / От / биц.', `+${f.chestEase} / +${f.bellyEase} / +${f.bicepEase}`],
     ['Баланс переда', `${f.frontHemDrop} мм`],
     [
       'Припуски шов / низ',
       input.printOptions.includeSeamAllowance
-        ? `${f.seamAllowance} / ${f.hemAllowance} мм`
+        ? `${f.seamAllowance} мм / низ ${f.hemAllowance} мм`
         : 'Выкл. (0 мм)',
     ],
     ['Поле листа A4 / нахлест', `${grid.marginMm} / ${grid.overlapMm} мм`],
@@ -462,20 +557,23 @@ function drawTitlePage(
     tableRows.push(['Длина бейки горловины', `${input.metrics.neckbandLengthMm.toFixed(1)} мм`]);
   }
 
-  let rowY = tblY + 12.5;
+  let rowY = tblY + 12.2;
   for (const [key, val] of tableRows) {
-    drawTextMm(page, mapper, key, tblX + 3, rowY, {
+    drawTextMm(page, mapper, key, tblX + 2.5, rowY, {
       font: fonts.regular,
-      sizePt: 7,
+      sizePt: 6.4,
       color: muted,
     });
-    const valW = fonts.bold.widthOfTextAtSize(val, 7) / MM_TO_PT;
-    drawTextMm(page, mapper, val, tblX + tblW - valW - 3, rowY, {
+    const maxValWidthPt = 40 * MM_TO_PT;
+    const unitValW = fonts.bold.widthOfTextAtSize(val, 1);
+    const valSizePt = Math.min(6.4, maxValWidthPt / Math.max(1, unitValW));
+    const valW = fonts.bold.widthOfTextAtSize(val, valSizePt) / MM_TO_PT;
+    drawTextMm(page, mapper, val, tblX + tblW - valW - 2.5, rowY, {
       font: fonts.bold,
-      sizePt: 7,
+      sizePt: valSizePt,
       color: dark,
     });
-    rowY += 7.6;
+    rowY += 6.9;
   }
 
   // Мини-карта сборки в нижней части титульного листа

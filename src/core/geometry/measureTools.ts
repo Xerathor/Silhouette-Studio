@@ -142,7 +142,19 @@ export function collectPieceSnapPoints(
       }
     }
 
-    // 3. Узлы контура припуска реза
+    // 3.5. Центры кнопок (если есть застёжка на плече)
+    if (piece.snapMarkers) {
+      for (const sm of piece.snapMarkers) {
+        snaps.push({
+          point: { x: ox + sm.center.x, y: oy + sm.center.y },
+          kind: 'notch',
+          label: sm.label ? `${piece.name}: ${sm.label}` : `${piece.name}: кнопка`,
+          pieceId: piece.id,
+        });
+      }
+    }
+
+    // 4. Узлы контура припуска реза
     if (includeSeamAllowance) {
       for (const seg of piece.cutContour.segments) {
         snaps.push({

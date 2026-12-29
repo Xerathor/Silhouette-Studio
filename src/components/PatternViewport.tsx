@@ -258,31 +258,82 @@ function renderPieceAnnotations(
 
   return (
     <g className="select-none">
-      {/* Внутренние конструктивные линии (вытачка, разметка кармана, линия сгиба манжеты, разрез) */}
-      {piece.internalPaths?.map((mk) => (
-        <g key={mk.id}>
-          <path
-            d={contourToSvgPath(mk.contour, piece.origin)}
-            fill="none"
-            stroke="#4f46e5"
-            strokeWidth={invStroke(1.3, 0.35)}
-            strokeDasharray={mk.dashed ? '4.5 3' : undefined}
-            strokeLinejoin="round"
-          />
-          {mk.label && mk.labelPos && (
-            <text
-              x={ox + mk.labelPos.x}
-              y={oy + mk.labelPos.y}
-              textAnchor="middle"
-              fontSize={7.4}
-              fontWeight={700}
-              fill="#4338ca"
-            >
-              {mk.label}
-            </text>
-          )}
-        </g>
-      ))}
+      {/* Внутренние конструктивные линии (вытачка, разметка кармана, линия сгиба манжеты, разрез, середина детали) */}
+      {piece.internalPaths?.map((mk) => {
+        let labelTransform: string | undefined;
+        if (mk.alignWithContour && mk.labelPos && mk.contour.segments.length > 0) {
+          const s0 = mk.contour.segments[0];
+          const pEnd = s0.kind === 'line' ? s0.p1 : s0.p3;
+          const dx = pEnd.x - s0.p0.x;
+          const dy = pEnd.y - s0.p0.y;
+          if (Math.abs(dy) > Math.abs(dx)) {
+            const lx = ox + mk.labelPos.x;
+            const ly = oy + mk.labelPos.y;
+            labelTransform = `rotate(-90 ${lx.toFixed(2)} ${ly.toFixed(2)})`;
+          }
+        }
+        return (
+          <g key={mk.id}>
+            <path
+              d={contourToSvgPath(mk.contour, piece.origin)}
+              fill="none"
+              stroke="#4f46e5"
+              strokeWidth={invStroke(1.3, 0.35)}
+              strokeDasharray={mk.dashed ? '4.5 3' : undefined}
+              strokeLinejoin="round"
+            />
+            {mk.label && mk.labelPos && (
+              <text
+                x={ox + mk.labelPos.x}
+                y={oy + mk.labelPos.y}
+                transform={labelTransform}
+                textAnchor="middle"
+                fontSize={mk.fontSizeMm ?? 7.4}
+                fontWeight={700}
+                fill="#4338ca"
+              >
+                {mk.label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      {/* Метки кнопок Ø9 мм с перекрестием (левое плечо детского кроя) */}
+      {piece.snapMarkers?.map((sm) => {
+        const cx = ox + sm.center.x;
+        const cy = oy + sm.center.y;
+        const r = sm.diameterMm * 0.5;
+        const crossArm = r + 1.5;
+        return (
+          <g key={sm.id}>
+            <circle
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill="rgba(225, 29, 72, 0.12)"
+              stroke="#be123c"
+              strokeWidth={invStroke(1.6, 0.4)}
+            />
+            <line
+              x1={cx - crossArm}
+              y1={cy}
+              x2={cx + crossArm}
+              y2={cy}
+              stroke="#be123c"
+              strokeWidth={invStroke(1.3, 0.32)}
+            />
+            <line
+              x1={cx}
+              y1={cy - crossArm}
+              x2={cx}
+              y2={cy + crossArm}
+              stroke="#be123c"
+              strokeWidth={invStroke(1.3, 0.32)}
+            />
+          </g>
+        );
+      })}
 
       {/* Надсечки */}
       {piece.notches.map((notch) => {
@@ -360,6 +411,18 @@ function renderPieceAnnotations(
                 {piece.grainline.label}
               </text>
             )
+          ) : isVerticalCompact ? (
+            <text
+              x={gMid.x - 3}
+              y={gMid.y}
+              transform={`rotate(-90 ${(gMid.x - 3).toFixed(2)} ${gMid.y.toFixed(2)})`}
+              textAnchor="middle"
+              fontSize={5.4}
+              fontWeight={700}
+              fill="#334155"
+            >
+              {piece.grainline.label}
+            </text>
           ) : (
             <text
               x={gMid.x - 4}
@@ -377,93 +440,156 @@ function renderPieceAnnotations(
 
       {foldElement}
 
-      {/* Информационная бирка детали */}
+      {/* Информационная бирка детали (с гарантированным разнесением от стрелки ДОЛЕВАЯ на компактных деталях) */}
       {isVerticalCompact ? (
-        <g
-          transform={`rotate(-90 ${centerBox.x.toFixed(2)} ${centerBox.y.toFixed(2)})`}
-        >
-          <text
-            x={centerBox.x}
-            y={centerBox.y - 2}
-            textAnchor="middle"
-            fontSize={7.8}
-            fontWeight={700}
-            fill="#0f172a"
-          >
-            {piece.label.title} — {piece.label.size}
-          </text>
-          <text
-            x={centerBox.x}
-            y={centerBox.y + 8}
-            textAnchor="middle"
-            fontSize={6.3}
-            fill="#475569"
-          >
-            {piece.label.cutQuantity} • {piece.label.allowanceInfo}
-          </text>
-        </g>
+        (() => {
+          // Сдвигаем вертикальный текстовый блок в противоположную от стрелки ДОЛЕВАЯ половину полосы
+          const shiftFromGrainY =
+            Math.abs(gMid.y - centerBox.y) > 15
+              ? gMid.y > centerBox.y
+                ? -piece.boundingBox.height * 0.11
+                : piece.boundingBox.height * 0.11
+              : 0;
+          const vAnchorY = centerBox.y + shiftFromGrainY;
+          return (
+            <g
+              transform={`rotate(-90 ${centerBox.x.toFixed(2)} ${vAnchorY.toFixed(2)})`}
+            >
+              <text
+                x={centerBox.x}
+                y={vAnchorY - 1.5}
+                textAnchor="middle"
+                fontSize={piece.boundingBox.height < 300 ? 6.2 : 7.6}
+                fontWeight={700}
+                fill="#0f172a"
+              >
+                {piece.label.title} — {piece.label.size}
+              </text>
+              <text
+                x={centerBox.x}
+                y={vAnchorY + 6.5}
+                textAnchor="middle"
+                fontSize={piece.boundingBox.height < 300 ? 4.8 : 6.1}
+                fill="#475569"
+              >
+                {piece.boundingBox.height < 300
+                  ? `${piece.label.cutQuantity} • ${piece.label.allowanceInfo}`
+                  : `${piece.label.cutQuantity} • ${piece.label.allowanceInfo}`}
+              </text>
+            </g>
+          );
+        })()
       ) : isCompactPiece ? (
-        <g>
-          <text
-            x={labelPos.x}
-            y={labelPos.y + 3}
-            fontSize={7.8}
-            fontWeight={700}
-            fill="#0f172a"
-          >
-            {piece.label.title} — {piece.label.size}
-          </text>
-          <text
-            x={labelPos.x}
-            y={labelPos.y + 13}
-            fontSize={6.5}
-            fill="#475569"
-          >
-            {piece.label.cutQuantity} • {piece.label.allowanceInfo} • {piece.label.generatedDate}
-          </text>
-        </g>
+        (() => {
+          // Если стрелка ДОЛЕВАЯ оказалась слева (после поворота 180°), сдвигаем текст правее от неё
+          const startX =
+            gMid.x < centerBox.x
+              ? Math.max(labelPos.x, gMid.x + 14)
+              : ox + piece.boundingBox.minX + 10;
+          return (
+            <g>
+              <text
+                x={startX}
+                y={labelPos.y + 3}
+                fontSize={piece.boundingBox.width < 300 ? 6.2 : 7.6}
+                fontWeight={700}
+                fill="#0f172a"
+              >
+                {piece.label.title} — {piece.label.size}
+              </text>
+              <text
+                x={startX}
+                y={labelPos.y + 11.5}
+                fontSize={piece.boundingBox.width < 300 ? 4.9 : 6.3}
+                fill="#475569"
+              >
+                {piece.boundingBox.width < 300
+                  ? `${piece.label.cutQuantity} • ${piece.label.allowanceInfo}`
+                  : `${piece.label.cutQuantity} • ${piece.label.allowanceInfo} • ${piece.label.generatedDate}`}
+              </text>
+            </g>
+          );
+        })()
       ) : (
-        <g>
-          <text
-            x={centerBox.x}
-            y={centerBox.y - 14}
-            textAnchor="middle"
-            fontSize={12.5}
-            fontWeight={700}
-            fill="#0f172a"
-          >
-            {piece.label.title}
-          </text>
-          <text
-            x={centerBox.x}
-            y={centerBox.y}
-            textAnchor="middle"
-            fontSize={9}
-            fontWeight={600}
-            fill="#334155"
-          >
-            Размер: {piece.label.size} • {piece.label.cutQuantity}
-          </text>
-          <text
-            x={centerBox.x}
-            y={centerBox.y + 12}
-            textAnchor="middle"
-            fontSize={8.2}
-            fill="#475569"
-          >
-            {piece.label.allowanceInfo}
-          </text>
-          <text
-            x={centerBox.x}
-            y={centerBox.y + 23}
-            textAnchor="middle"
-            fontSize={7.8}
-            fill="#64748b"
-          >
-            Габарит: {piece.boundingBox.width.toFixed(1)} ×{' '}
-            {piece.boundingBox.height.toFixed(1)} мм • {piece.label.generatedDate}
-          </text>
-        </g>
+        (() => {
+          const isNarrowTall =
+            piece.boundingBox.width < 150 &&
+            piece.boundingBox.height > piece.boundingBox.width * 1.25;
+          const availSpan = isNarrowTall
+            ? piece.boundingBox.height
+            : piece.boundingBox.width;
+          const textScale =
+            minDim < 120
+              ? 0.54
+              : minDim < 280 || availSpan < 300
+                ? 0.62
+                : 1;
+          const hasCenterline = piece.internalPaths?.some((p) =>
+            p.id.endsWith('-centerline'),
+          );
+          const gVecX = gMid.x - centerBox.x;
+          const gVecY = gMid.y - centerBox.y;
+          const isSmallSleeveOrPart = minDim < 150;
+
+          const cardX = isSmallSleeveOrPart
+            ? centerBox.x - gVecX * 0.52
+            : centerBox.x;
+          const cardY = isSmallSleeveOrPart
+            ? centerBox.y - gVecY * 0.52
+            : hasCenterline && isGrainHorizontal
+              ? centerBox.y + 24
+              : centerBox.y;
+
+          return (
+            <g
+              transform={
+                isNarrowTall
+                  ? `rotate(-90 ${cardX.toFixed(2)} ${cardY.toFixed(2)})`
+                  : undefined
+              }
+            >
+              <text
+                x={cardX}
+                y={cardY - 14 * textScale}
+                textAnchor="middle"
+                fontSize={12.5 * textScale}
+                fontWeight={700}
+                fill="#0f172a"
+              >
+                {piece.label.title}
+              </text>
+              <text
+                x={cardX}
+                y={cardY}
+                textAnchor="middle"
+                fontSize={8.8 * textScale}
+                fontWeight={600}
+                fill="#334155"
+              >
+                {piece.label.size} • {piece.label.cutQuantity}
+              </text>
+              <text
+                x={cardX}
+                y={cardY + 12 * textScale}
+                textAnchor="middle"
+                fontSize={8.2 * textScale}
+                fill="#475569"
+              >
+                {piece.label.allowanceInfo}
+              </text>
+              <text
+                x={cardX}
+                y={cardY + 23 * textScale}
+                textAnchor="middle"
+                fontSize={7.8 * textScale}
+                fill="#64748b"
+              >
+                Габарит: {piece.boundingBox.width.toFixed(1)} ×{' '}
+                {piece.boundingBox.height.toFixed(1)} мм • {piece.label.generatedDate}
+              </text>
+            </g>
+          );
+        })()
       )}
     </g>
   );
@@ -573,7 +699,7 @@ function renderPieceHighlightOverlay(
       extraElements.push(
         <line
           key={`hl-span-${zone}`}
-          x1={piece.origin.x}
+          x1={piece.origin.x + piece.boundingBox.minX}
           y1={piece.origin.y + yLocal}
           x2={piece.origin.x + xRight}
           y2={piece.origin.y + yLocal}
@@ -1611,6 +1737,58 @@ export function PatternViewport({
                     strokeWidth={invStroke(3.0, 0.9)}
                     strokeDasharray="6 4"
                   />
+
+                  {/* Подсветка зоны взаимного перекрытия проймы (36 мм) в режиме американской проймы */}
+                  {grp.overlapArcSegments && grp.overlapArcSegments.length > 0 && (
+                    <g>
+                      {grp.overlapArcSegments.map((seg, idx) => (
+                        <path
+                          key={`env-ov-${idx}`}
+                          d={segmentToSvgCmd(seg, { x: 0, y: 0 }, true)}
+                          fill="none"
+                          stroke="#7c3aed"
+                          strokeWidth={invStroke(5.2, 1.8)}
+                          strokeLinecap="round"
+                          opacity={0.75}
+                        />
+                      ))}
+                    </g>
+                  )}
+
+                  {/* Совмещение меток кнопок Ø9 мм на левом плече (узел 3) */}
+                  {grp.snapPairs?.map((sp) => {
+                    const r = 4.5;
+                    const cross = 6.0;
+                    const isOk = sp.mismatchMm <= 0.1;
+                    return (
+                      <g key={`snap-pair-${sp.index}`}>
+                        <circle
+                          cx={sp.backCenter.x}
+                          cy={sp.backCenter.y}
+                          r={r}
+                          fill={isOk ? 'rgba(22, 163, 74, 0.22)' : 'rgba(225, 29, 72, 0.22)'}
+                          stroke={isOk ? '#15803d' : '#be123c'}
+                          strokeWidth={invStroke(2.0, 0.5)}
+                        />
+                        <line
+                          x1={sp.frontCenter.x - cross}
+                          y1={sp.frontCenter.y}
+                          x2={sp.frontCenter.x + cross}
+                          y2={sp.frontCenter.y}
+                          stroke={isOk ? '#15803d' : '#be123c'}
+                          strokeWidth={invStroke(1.6, 0.4)}
+                        />
+                        <line
+                          x1={sp.frontCenter.x}
+                          y1={sp.frontCenter.y - cross}
+                          x2={sp.frontCenter.x}
+                          y2={sp.frontCenter.y + cross}
+                          stroke={isOk ? '#15803d' : '#be123c'}
+                          strokeWidth={invStroke(1.6, 0.4)}
+                        />
+                      </g>
+                    );
+                  })}
 
                   {/* Контрольные точки плавности углов 180° */}
                   {grp.junctions.map((j) => (

@@ -1,11 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type {
+  EnvelopeNeckFinish,
   FabricPresetId,
   HighlightZone,
   MeasurementInputMode,
   NecklineShape,
   PatternMetrics,
   PrintOptions,
+  ShoulderConstruction,
   SilhouetteMode,
   SleeveStyle,
   TileGrid,
@@ -38,14 +40,14 @@ export interface SidebarProps {
   layers: ViewportLayers;
   metrics: PatternMetrics;
   tileGrid: TileGrid;
-  activePreset: 'xxxl' | 'my_size' | 'custom';
+  activePreset: 'xxxl' | 'my_size' | 'baby_62' | 'custom';
   isExportingPattern: boolean;
   isExportingCalibration: boolean;
   onChangeMeasurements: (next: TshirtMeasurements) => void;
   onChangeFit: (next: TshirtFitOptions) => void;
   onChangePrintOptions: (next: PrintOptions) => void;
   onChangeLayers: (next: ViewportLayers) => void;
-  onSelectPreset: (preset: 'xxxl' | 'my_size') => void;
+  onSelectPreset: (preset: 'xxxl' | 'my_size' | 'baby_62') => void;
   onResetToDefault: () => void;
   onCopyShareLink: () => void;
   shareCopied: boolean;
@@ -349,6 +351,7 @@ export function Sidebar({
     }
     const found = FABRIC_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
+    const isBabyFabric = found.id === 'baby_cotton';
     onChangeFit({
       ...fit,
       fabricPreset: found.id,
@@ -357,12 +360,27 @@ export function Sidebar({
       bicepEase: found.bicepEase,
       neckbandStretchFactor: found.neckbandStretchFactor,
       sleeveCapEasePercent: found.sleeveCapEasePercent,
+      ...(isBabyFabric
+        ? {
+            seamAllowance: 7,
+            hemAllowance: 15,
+            neckbandFinishedWidth: 12,
+          }
+        : {}),
     });
   };
 
   const currentSilhouette: SilhouetteMode = fit.silhouetteMode ?? 'straight';
   const currentNeckShape: NecklineShape = fit.necklineShape ?? 'crew';
   const currentSleeveStyle: SleeveStyle = fit.sleeveStyle ?? 'short';
+  const currentShoulderMode: ShoulderConstruction =
+    fit.shoulderConstruction ?? 'fold';
+  const currentEnvelopeFinish: EnvelopeNeckFinish =
+    fit.envelopeNeckFinish ?? 'binding';
+  const currentEnvelopeOverlapMm = fit.envelopeOverlapMm ?? 18;
+  const currentEnvelopeBindingWidthMm = fit.envelopeBindingWidthMm ?? 32;
+  const isBabyScale =
+    activePreset === 'baby_62' || measurements.chest < 650;
   const hasManualArmscye = measurements.armscyeDepth !== undefined;
   const baseUrl = import.meta.env.BASE_URL || '/';
   const currentFoldedSeamCm = Number((metrics.totalNeckMm / 20).toFixed(1));
@@ -370,8 +388,9 @@ export function Sidebar({
     String(currentFoldedSeamCm),
   );
 
+  const minShoulderMargin = measurements.shoulderWidth >= 320 ? 35 : 22;
   const seamHalfWidthEstMm = Math.min(
-    measurements.shoulderWidth / 2 - 35,
+    measurements.shoulderWidth / 2 - minShoulderMargin,
     measurements.neck / 6 + fit.neckWidthExtra,
   );
   const finishedNeckWidthCm = Math.max(
@@ -386,8 +405,20 @@ export function Sidebar({
     0,
     (fit.frontNeckDepth - fit.backNeckDepth) / 10,
   );
-  const minComfortNeckMm = Math.max(520, measurements.neck + 80);
-  const isNeckTooTight = metrics.totalNeckMm < minComfortNeckMm;
+  const effectiveHeadMm =
+    measurements.headCircumference !== undefined &&
+    measurements.headCircumference > 0
+      ? measurements.headCircumference
+      : measurements.chest < 750
+        ? Math.round(measurements.neck * 1.82)
+        : undefined;
+  const minComfortNeckMm =
+    effectiveHeadMm !== undefined
+      ? effectiveHeadMm * 0.9
+      : Math.max(520, measurements.neck + 80);
+  const isNeckTooTight =
+    currentShoulderMode !== 'left_shoulder_snaps' &&
+    metrics.totalNeckMm < minComfortNeckMm;
 
   useEffect(() => {
     setTargetNeckCmInput(String(currentFoldedSeamCm));
@@ -427,7 +458,7 @@ export function Sidebar({
             </div>
           </div>
           <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
-            v1.4
+            v1.5
           </span>
         </div>
 
@@ -461,29 +492,42 @@ export function Sidebar({
             </button>
           </div>
 
-          {/* Быстрый выбор базового пресета */}
-          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+          {/* Быстрый выбор базового пресета (взрослые + детский рост 62 см) */}
+          <div className="space-y-1.5 pt-0.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSelectPreset('xxxl')}
+                className={`cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition ${
+                  activePreset === 'xxxl'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                XXXL ТЗ (68 см п/о)
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectPreset('my_size')}
+                className={`cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition ${
+                  activePreset === 'my_size'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Мой размер (132/122/150)
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => onSelectPreset('xxxl')}
-              className={`cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition ${
-                activePreset === 'xxxl'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              onClick={() => onSelectPreset('baby_62')}
+              className={`flex w-full cursor-pointer items-center justify-center gap-1.5 rounded border px-2 py-1.5 text-[11.5px] font-semibold transition ${
+                activePreset === 'baby_62'
+                  ? 'border-rose-700 bg-rose-600 text-white shadow-2xs'
+                  : 'border-rose-200 bg-rose-50/70 text-rose-900 hover:bg-rose-100'
               }`}
             >
-              XXXL ТЗ (68 см п/о)
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectPreset('my_size')}
-              className={`cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition ${
-                activePreset === 'my_size'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              Мой размер (132/122/150)
+              <span>👶 Ребёнок 62 см (1–3 мес.) • кнопки на плече</span>
             </button>
           </div>
           {/* Справка портного, профили JSON и шеринг ссылкой */}
@@ -627,7 +671,77 @@ export function Sidebar({
           metrics={metrics}
           tileGrid={tileGrid}
           targetEasePercent={fit.sleeveCapEasePercent}
+          isNeckTight={isNeckTooTight}
+          headCircumferenceMm={effectiveHeadMm}
         />
+
+        {isBabyScale && (
+          <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50/60 p-2.5">
+            <div className="flex items-center justify-between text-xs font-semibold text-rose-950">
+              <span>Детский крой (рост 62 см)</span>
+              <span className="font-mono text-[11px] text-rose-700">
+                рукав {measurements.sleeveLength} мм
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeMeasurements({ ...measurements, sleeveLength: 85 });
+                  if (fit.sleeveStyle && fit.sleeveStyle !== 'short') {
+                    updateFit('sleeveStyle', 'short');
+                  }
+                }}
+                className={`cursor-pointer rounded px-2 py-1.5 text-xs font-semibold transition ${
+                  measurements.sleeveLength < 150
+                    ? 'bg-rose-600 text-white shadow-2xs'
+                    : 'border border-rose-200 bg-white text-rose-900 hover:bg-rose-100'
+                }`}
+              >
+                Короткий (85 мм)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeMeasurements({ ...measurements, sleeveLength: 205 });
+                  if (fit.sleeveStyle && fit.sleeveStyle !== 'short') {
+                    updateFit('sleeveStyle', 'short');
+                  }
+                }}
+                className={`cursor-pointer rounded px-2 py-1.5 text-xs font-semibold transition ${
+                  measurements.sleeveLength >= 150
+                    ? 'bg-rose-600 text-white shadow-2xs'
+                    : 'border border-rose-200 bg-white text-rose-900 hover:bg-rose-100'
+                }`}
+              >
+                Длинный (205 мм)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 border-t border-rose-200/70 pt-1.5">
+              {(
+                [
+                  ['left_shoulder_snaps', 'Кнопки'],
+                  ['envelope', 'Амер. пройма'],
+                  ['fold', 'Со сгибом'],
+                ] as const
+              ).map(([mode, title]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => updateFit('shoulderConstruction', mode)}
+                  className={`cursor-pointer rounded px-1.5 py-1 text-[11px] font-semibold transition ${
+                    currentShoulderMode === mode
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'border border-rose-200 bg-white text-rose-900 hover:bg-rose-100'
+                  }`}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Быстрый выбор силуэта и трикотажного полотна */}
         <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
@@ -748,6 +862,94 @@ export function Sidebar({
             </div>
           </div>
 
+          <div>
+            <div className="mb-1 text-[11px] font-semibold text-slate-700">
+              Конструкция плеча
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['fold', 'Со сгибом'],
+                  ['left_shoulder_snaps', 'Кнопки'],
+                  ['envelope', 'Амер. пройма'],
+                ] as const
+              ).map(([mode, title]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => updateFit('shoulderConstruction', mode)}
+                  className={`cursor-pointer rounded px-1.5 py-1.5 text-[11px] font-semibold transition ${
+                    currentShoulderMode === mode
+                      ? mode === 'envelope'
+                        ? 'bg-violet-600 text-white shadow-2xs'
+                        : mode === 'left_shoulder_snaps'
+                          ? 'bg-rose-600 text-white shadow-2xs'
+                          : 'bg-slate-900 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {currentShoulderMode === 'envelope' && (
+            <div className="space-y-2 rounded-md border border-violet-200 bg-violet-50/60 p-2.5">
+              <NumericField
+                label={`Нахлёст проймы (зона ${2 * currentEnvelopeOverlapMm} мм)`}
+                value={currentEnvelopeOverlapMm}
+                min={12}
+                max={25}
+                step={1}
+                withSlider
+                onChange={(v) => updateFit('envelopeOverlapMm', v)}
+              />
+
+              <div>
+                <div className="mb-1 text-[11px] font-semibold text-violet-950">
+                  Обработка срезов горловины
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateFit('envelopeNeckFinish', 'binding')}
+                    className={`cursor-pointer rounded px-2 py-1 text-[11px] font-semibold transition ${
+                      currentEnvelopeFinish === 'binding'
+                        ? 'bg-violet-700 text-white shadow-2xs'
+                        : 'border border-violet-200 bg-white text-violet-950 hover:bg-violet-100'
+                    }`}
+                  >
+                    Окантовка (0 мм)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateFit('envelopeNeckFinish', 'neckband')}
+                    className={`cursor-pointer rounded px-2 py-1 text-[11px] font-semibold transition ${
+                      currentEnvelopeFinish === 'neckband'
+                        ? 'bg-violet-700 text-white shadow-2xs'
+                        : 'border border-violet-200 bg-white text-violet-950 hover:bg-violet-100'
+                    }`}
+                  >
+                    Бейка ({fit.seamAllowance} мм)
+                  </button>
+                </div>
+              </div>
+
+              {currentEnvelopeFinish === 'binding' && (
+                <NumericField
+                  label="Ширина полосы окантовки"
+                  value={currentEnvelopeBindingWidthMm}
+                  min={26}
+                  max={40}
+                  step={1}
+                  withSlider
+                  onChange={(v) => updateFit('envelopeBindingWidthMm', v)}
+                />
+              )}
+            </div>
+          )}
+
           <NumericField
             label="Расширение горловины"
             value={fit.neckWidthExtra}
@@ -760,7 +962,7 @@ export function Sidebar({
           <NumericField
             label={`Углубление переда (гот. ${finishedFrontDepthCm.toFixed(1)} см)`}
             value={fit.frontNeckDepth}
-            min={45}
+            min={25}
             max={200}
             step={1}
             withSlider
@@ -769,7 +971,7 @@ export function Sidebar({
           <NumericField
             label="Ширина бейки (готовая)"
             value={fit.neckbandFinishedWidth}
-            min={10}
+            min={8}
             max={40}
             step={1}
             withSlider
@@ -783,7 +985,7 @@ export function Sidebar({
             <input
               type="number"
               step="0.5"
-              min="22"
+              min="12"
               max="40"
               value={targetNeckCmInput}
               onChange={(e) => setTargetNeckCmInput(e.target.value)}
@@ -921,7 +1123,7 @@ export function Sidebar({
 
         {/* 1. Секция: Мерки (с переключателем Стандартный мм <-> Школа 90-х см) */}
         <CollapsibleSection
-          title="Мерки фигуры (XXXL)"
+          title={isBabyScale ? 'Мерки малыша (рост 62 см)' : 'Мерки фигуры'}
           subtitle={
             inputMode === 'standard_mm'
               ? 'Стандартный САПР-режим (полные обхваты в мм)'
@@ -960,7 +1162,7 @@ export function Sidebar({
               <NumericField
                 label="Обхват груди (Ог)"
                 value={measurements.chest}
-                min={840}
+                min={350}
                 max={1700}
                 step={5}
                 showCmHint
@@ -969,7 +1171,7 @@ export function Sidebar({
               <NumericField
                 label="Обхват талии / живота (От)"
                 value={measurements.waist}
-                min={700}
+                min={350}
                 max={1750}
                 step={5}
                 showCmHint
@@ -978,7 +1180,7 @@ export function Sidebar({
               <NumericField
                 label="Обхват бедер (Об)"
                 value={measurements.hip}
-                min={840}
+                min={350}
                 max={1750}
                 step={5}
                 showCmHint
@@ -987,16 +1189,30 @@ export function Sidebar({
               <NumericField
                 label="Обхват шеи (Ош)"
                 value={measurements.neck}
-                min={320}
+                min={180}
                 max={600}
                 step={2}
                 showCmHint
                 onChange={(v) => updateMeasurement('neck', v)}
               />
+              {(isBabyScale || measurements.headCircumference !== undefined) && (
+                <NumericField
+                  label="Обхват головы (Огол, контр.)"
+                  value={
+                    measurements.headCircumference ??
+                    Math.round(measurements.neck * 1.82)
+                  }
+                  min={300}
+                  max={640}
+                  step={5}
+                  showCmHint
+                  onChange={(v) => updateMeasurement('headCircumference', v)}
+                />
+              )}
               <NumericField
                 label="Ширина плеч"
                 value={measurements.shoulderWidth}
-                min={360}
+                min={160}
                 max={680}
                 step={2}
                 showCmHint
@@ -1005,7 +1221,7 @@ export function Sidebar({
               <NumericField
                 label="Скос плеча"
                 value={measurements.shoulderSlope}
-                min={15}
+                min={5}
                 max={85}
                 step={1}
                 onChange={(v) => updateMeasurement('shoulderSlope', v)}
@@ -1013,7 +1229,7 @@ export function Sidebar({
               <NumericField
                 label="Длина изделия от ВТП"
                 value={measurements.garmentLength}
-                min={500}
+                min={220}
                 max={1050}
                 step={5}
                 showCmHint
@@ -1022,7 +1238,7 @@ export function Sidebar({
               <NumericField
                 label="Обхват бицепса"
                 value={measurements.bicep}
-                min={260}
+                min={110}
                 max={600}
                 step={2}
                 showCmHint
@@ -1031,7 +1247,7 @@ export function Sidebar({
               <NumericField
                 label="Длина рукава (базовая)"
                 value={measurements.sleeveLength}
-                min={150}
+                min={60}
                 max={720}
                 step={5}
                 showCmHint
@@ -1057,7 +1273,7 @@ export function Sidebar({
                     <NumericField
                       label="Глубина проймы"
                       value={measurements.armscyeDepth ?? 270}
-                      min={180}
+                      min={80}
                       max={340}
                       step={2}
                       onChange={(v) => updateMeasurement('armscyeDepth', v)}
@@ -1065,8 +1281,7 @@ export function Sidebar({
                   </div>
                 ) : (
                   <div className="mt-1 text-[11px] text-slate-500">
-                    Авто по бицепсу: {metrics.armscyeDepthMm.toFixed(1)} мм (безопасный clamp
-                    220..290)
+                    Авто по бицепсу: {metrics.armscyeDepthMm.toFixed(1)} мм
                   </div>
                 )}
               </div>
@@ -1076,7 +1291,7 @@ export function Sidebar({
               <NumericField
                 label="СгIII (п/о груди 3-й)"
                 value={tsotshlCm.sg3}
-                min={42}
+                min={17.5}
                 max={85}
                 step={0.5}
                 unit="см"
@@ -1085,7 +1300,7 @@ export function Sidebar({
               <NumericField
                 label="Ст (п/о талии / живота)"
                 value={tsotshlCm.st}
-                min={35}
+                min={17.5}
                 max={87.5}
                 step={0.5}
                 unit="см"
@@ -1094,7 +1309,7 @@ export function Sidebar({
               <NumericField
                 label="Сб (п/о бедер)"
                 value={tsotshlCm.sb}
-                min={42}
+                min={17.5}
                 max={87.5}
                 step={0.5}
                 unit="см"
@@ -1103,7 +1318,7 @@ export function Sidebar({
               <NumericField
                 label="Сш (п/о шеи)"
                 value={tsotshlCm.ssh}
-                min={16}
+                min={9}
                 max={30}
                 step={0.5}
                 unit="см"
@@ -1112,7 +1327,7 @@ export function Sidebar({
               <NumericField
                 label="Шп (ширина ската плеча)"
                 value={tsotshlCm.shp}
-                min={10}
+                min={3.5}
                 max={22}
                 step={0.5}
                 unit="см"
@@ -1121,7 +1336,7 @@ export function Sidebar({
               <NumericField
                 label="ДтсII (длина спинки до тал.)"
                 value={tsotshlCm.dts2}
-                min={34}
+                min={14}
                 max={55}
                 step={0.5}
                 unit="см"
@@ -1130,7 +1345,7 @@ export function Sidebar({
               <NumericField
                 label="Впк (высота плеча косая)"
                 value={tsotshlCm.vpk}
-                min={34}
+                min={14}
                 max={58}
                 step={0.5}
                 unit="см"
@@ -1152,7 +1367,7 @@ export function Sidebar({
               <NumericField
                 label="ДтпII (длина переда до тал.)"
                 value={tsotshlCm.dtp2}
-                min={35}
+                min={14}
                 max={68}
                 step={0.5}
                 unit="см"
@@ -1171,7 +1386,7 @@ export function Sidebar({
               <NumericField
                 label="Оп (обхват верха руки)"
                 value={tsotshlCm.op}
-                min={26}
+                min={11}
                 max={60}
                 step={0.5}
                 unit="см"
@@ -1180,7 +1395,7 @@ export function Sidebar({
               <NumericField
                 label="Ди (длина изделия от ВТП)"
                 value={tsotshlCm.di}
-                min={50}
+                min={22}
                 max={105}
                 step={0.5}
                 unit="см"
@@ -1189,7 +1404,7 @@ export function Sidebar({
               <NumericField
                 label="Др (длина рукава)"
                 value={tsotshlCm.dr}
-                min={15}
+                min={6}
                 max={72}
                 step={0.5}
                 unit="см"
@@ -1218,7 +1433,7 @@ export function Sidebar({
                     <NumericField
                       label="Впрз (глубина проймы)"
                       value={tsotshlCm.vprz}
-                      min={18}
+                      min={8}
                       max={34}
                       step={0.2}
                       unit="см"
@@ -1339,7 +1554,7 @@ export function Sidebar({
           <NumericField
             label="Глубина горловины спинки"
             value={fit.backNeckDepth}
-            min={12}
+            min={8}
             max={65}
             step={0.5}
             withSlider
@@ -1376,8 +1591,8 @@ export function Sidebar({
           <NumericField
             label="Припуск на стачивание"
             value={fit.seamAllowance}
-            min={0}
-            max={20}
+            min={5}
+            max={15}
             step={1}
             withSlider
             onChange={(v) => updateFit('seamAllowance', v)}
@@ -1385,8 +1600,8 @@ export function Sidebar({
           <NumericField
             label="Припуск на подгибку низа"
             value={fit.hemAllowance}
-            min={0}
-            max={45}
+            min={10}
+            max={35}
             step={1}
             withSlider
             onChange={(v) => updateFit('hemAllowance', v)}

@@ -11,6 +11,7 @@ import { draftFront } from './draftFront';
 import { draftNeckband } from './draftNeckband';
 import { draftPocket } from './draftPocket';
 import { draftSleeve } from './draftSleeve';
+import { draftEnvelopeNeckPieces } from './envelopeNeck';
 import { computeBodySharedParams } from './shared';
 
 export interface GenerateTshirtOptions {
@@ -62,6 +63,21 @@ export function generateTshirt(
     },
   );
 
+  const isEnvelopeNeck = fit.shoulderConstruction === 'envelope';
+  const envelopeNeckResult = isEnvelopeNeck
+    ? draftEnvelopeNeckPieces(
+        {
+          neckBackHalfMm: backResult.neckLengthMm,
+          neckFrontHalfMm: frontResult.neckLengthMm,
+        },
+        fit,
+        {
+          sizeLabel,
+          generatedDate,
+        },
+      )
+    : null;
+
   const neckbandResult = draftNeckband(
     {
       neckBackHalfMm: backResult.neckLengthMm,
@@ -74,6 +90,10 @@ export function generateTshirt(
     },
   );
 
+  const effectiveTotalNeckMm = envelopeNeckResult
+    ? envelopeNeckResult.openNeckPassMm
+    : neckbandResult.totalNeckMm;
+
   const warnings = [...shared.warnings];
   if (
     sleeveResult.capEaseActualPercent < -0.1 ||
@@ -84,12 +104,34 @@ export function generateTshirt(
     );
   }
 
-  // Контроль проходимости головы для цельнокроеной трикотажной футболки без застёжки
-  const minComfortNeckSeamMm = Math.max(520, measurements.neck + 80);
-  if (neckbandResult.totalNeckMm < minComfortNeckSeamMm) {
-    warnings.push(
-      `Периметр шва горловины (${neckbandResult.totalNeckMm.toFixed(0)} мм) меньше комфортного минимума ${minComfortNeckSeamMm.toFixed(0)} мм (520 мм / Ош + 80 мм): вырез строится «под горло» и может быть слишком тесным для надевания через голову без застёжки. Увеличьте «Расширение горловины» или «Углубление переда».`,
-    );
+  // Адаптивный контроль проходимости головы (при выключенной застёжке на левом плече):
+  // - в режиме «Американская пройма» раскрытие = L_front_full + L_back_full;
+  // - если задан контрольный Обхват головы (Огол) или детский размер (< 750 мм), сравниваем с Огол × 0.90;
+  // - для взрослых размеров без явного Огол сохраняем классический порог max(520 мм, Ош + 80 мм).
+  if (fit.shoulderConstruction !== 'left_shoulder_snaps') {
+    const explicitOrChildHeadMm =
+      measurements.headCircumference !== undefined &&
+      measurements.headCircumference > 0
+        ? measurements.headCircumference
+        : measurements.chest < 750
+          ? Math.round(measurements.neck * 1.82)
+          : undefined;
+
+    if (explicitOrChildHeadMm !== undefined) {
+      const minHeadPassMm = explicitOrChildHeadMm * 0.9;
+      if (effectiveTotalNeckMm < minHeadPassMm) {
+        warnings.push(
+          `Горловина (${effectiveTotalNeckMm.toFixed(0)} мм) может быть узкой для головы (${(explicitOrChildHeadMm / 10).toFixed(0)} см) — включите застёжку на левом плече.`,
+        );
+      }
+    } else if (!isEnvelopeNeck) {
+      const minComfortNeckSeamMm = Math.max(520, measurements.neck + 80);
+      if (effectiveTotalNeckMm < minComfortNeckSeamMm) {
+        warnings.push(
+          `Периметр шва горловины (${effectiveTotalNeckMm.toFixed(0)} мм) меньше комфортного минимума ${minComfortNeckSeamMm.toFixed(0)} мм (520 мм / Ош + 80 мм): вырез строится «под горло» и может быть слишком тесным для надевания через голову без застёжки. Увеличьте «Расширение горловины» или «Углубление переда».`,
+        );
+      }
+    }
   }
 
   const metrics: PatternMetrics = {
@@ -113,17 +155,29 @@ export function generateTshirt(
     sleeveCapEaseActualPercent: sleeveResult.capEaseActualPercent,
     neckBackMm: backResult.neckLengthMm,
     neckFrontMm: frontResult.neckLengthMm,
-    totalNeckMm: neckbandResult.totalNeckMm,
-    neckbandLengthMm: neckbandResult.neckbandLengthMm,
+    totalNeckMm: effectiveTotalNeckMm,
+    neckbandLengthMm: envelopeNeckResult
+      ? envelopeNeckResult.frontCutLengthMm
+      : neckbandResult.neckbandLengthMm,
+    neckbandBackLengthMm: envelopeNeckResult?.backCutLengthMm,
+    envelopeOpenNeckMm: envelopeNeckResult?.openNeckPassMm,
     warnings,
   };
 
-  const pieces = [
-    backResult.piece,
-    frontResult.piece,
-    sleeveResult.piece,
-    neckbandResult.piece,
-  ];
+  const pieces = envelopeNeckResult
+    ? [
+        backResult.piece,
+        frontResult.piece,
+        sleeveResult.piece,
+        envelopeNeckResult.frontPiece,
+        envelopeNeckResult.backPiece,
+      ]
+    : [
+        backResult.piece,
+        frontResult.piece,
+        sleeveResult.piece,
+        neckbandResult.piece,
+      ];
 
   // Опциональная деталь 5: Трикотажная манжета длинного рукава (Этап 8.3)
   if (fit.sleeveStyle === 'long_cuff') {

@@ -17,8 +17,16 @@ import type {
   Contour,
   Point,
   Segment,
+  SnapMarker,
   TshirtPatternBundle,
 } from '../../types';
+
+export interface TruingSnapPairCheck {
+  index: number;
+  backCenter: Point;
+  frontCenter: Point;
+  mismatchMm: number;
+}
 
 export interface TruingJunctionCheck {
   id: string;
@@ -31,7 +39,7 @@ export interface TruingJunctionCheck {
 }
 
 export interface TruingAssemblyGroup {
-  id: 'shoulder' | 'side';
+  id: 'shoulder' | 'side' | 'left-shoulder-snaps';
   title: string;
   subtitle: string;
   backSeamContour: Contour;
@@ -40,13 +48,17 @@ export interface TruingAssemblyGroup {
   sharedSeamEnd: Point;
   seamDiffMm: number;
   junctions: TruingJunctionCheck[];
+  snapPairs?: TruingSnapPairCheck[];
+  /** Сегменты подсвечиваемой зоны перекрытия проймы (36 мм = 2 × overlapArmhole) в режиме американской проймы */
+  overlapArcSegments?: Segment[];
+  overlapLengthMm?: number;
   boundingBox: BoundingBox;
 }
 
 export interface SeamTruingInspection {
   widthMm: number;
   heightMm: number;
-  groups: [TruingAssemblyGroup, TruingAssemblyGroup];
+  groups: TruingAssemblyGroup[];
   allSmooth: boolean;
 }
 
@@ -104,6 +116,36 @@ function buildReflectedSeamAlignment(
   };
 }
 
+/**
+ * Строит прямое (без зеркального отражения) 2D-преобразование (поворот + перенос),
+ * совмещающее точки `frontStart -> targetStart` и `frontEnd -> targetEnd` (для деталей в разворот лицом вверх).
+ */
+function buildDirectSeamAlignment(
+  frontStart: Point,
+  frontEnd: Point,
+  targetStart: Point,
+  targetEnd: Point,
+): RigidTransform2D {
+  const vSrc = subPoints(frontEnd, frontStart);
+  const vTarget = subPoints(targetEnd, targetStart);
+  const theta = Math.atan2(vTarget.y, vTarget.x) - Math.atan2(vSrc.y, vSrc.x);
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+
+  const rotStart = {
+    x: frontStart.x * cos - frontStart.y * sin,
+    y: frontStart.x * sin + frontStart.y * cos,
+  };
+
+  return {
+    reflectX: false,
+    cos,
+    sin,
+    tx: targetStart.x - rotStart.x,
+    ty: targetStart.y - rotStart.y,
+  };
+}
+
 function unionBoxes(a: BoundingBox, b: BoundingBox): BoundingBox {
   const minX = Math.min(a.minX, b.minX);
   const minY = Math.min(a.minY, b.minY);
@@ -137,82 +179,196 @@ export function buildSeamTruingInspection(
     throw new Error('Seam truing requires both Back and Front pieces');
   }
 
-  // --- УЗЕЛ 1: Плечевой шов (Спинка + отраженная Полочка по линии HPS -> SP) ---
-  const backShoulder = findSeg(back.seamContour, 'back-shoulder');
-  const frontShoulder = findSeg(front.seamContour, 'front-shoulder');
-
-  const shoulderAlign = buildReflectedSeamAlignment(
-    segmentStartPoint(frontShoulder),
-    segmentEndPoint(frontShoulder),
-    segmentStartPoint(backShoulder),
-    segmentEndPoint(backShoulder),
-  );
-
-  const rawFrontOnShoulder = transformContour(front.seamContour, shoulderAlign);
-  const rawShoulderBox = unionBoxes(
-    computeContourBoundingBox(back.seamContour),
-    computeContourBoundingBox(rawFrontOnShoulder),
-  );
-
+  // --- УЗЕЛ 1: Плечевой шов (классический со сгибом, правое стачное плечо ИЛИ нахлёст американской проймы) ---
+  const isUnfoldedSnaps =
+    bundle.fit.shoulderConstruction === 'left_shoulder_snaps';
+  const isEnvelopeNeck = bundle.fit.shoulderConstruction === 'envelope';
   const padMm = 36;
-  const sShiftX = padMm - rawShoulderBox.minX;
-  const sShiftY = padMm - rawShoulderBox.minY;
 
-  const shoulderBackContour = translateContour(back.seamContour, sShiftX, sShiftY);
-  const shoulderFrontContour = translateContour(rawFrontOnShoulder, sShiftX, sShiftY);
+  let shoulderGroup: TruingAssemblyGroup;
+  let shoulderBox: BoundingBox;
 
-  const sBackNeck = findSeg(shoulderBackContour, 'back-neck');
-  const sFrontNeck = findSeg(shoulderFrontContour, 'front-neck');
-  const sBackArm = findSeg(shoulderBackContour, 'back-armscye');
-  const sFrontArm = findSeg(shoulderFrontContour, 'front-armscye');
-  const sBackSh = findSeg(shoulderBackContour, 'back-shoulder');
+  if (isEnvelopeNeck) {
+    // В режиме «Американская пройма» плечевого среза нет — совмещаем Полочку поверх Спинки по базовым опорным линиям плеча
+    // (из internalPaths 'back-base-shoulder-ref' и 'front-base-shoulder-ref'), чтобы точки P_f = P_b и 36 мм зоны нахлёста легли 1:1!
+    const backRefSeg = back.internalPaths?.find(
+      (m) => m.id === 'back-base-shoulder-ref',
+    )?.contour.segments[0];
+    const frontRefSeg = front.internalPaths?.find(
+      (m) => m.id === 'front-base-shoulder-ref',
+    )?.contour.segments[0];
+    if (!backRefSeg || !frontRefSeg) {
+      throw new Error('Missing base shoulder reference lines for envelope truing');
+    }
 
-  // В точке HPS обе дуги горловины заканчиваются (p3 = HPS), поэтому лучи вдоль кривых ОТ точки HPS = -endTangent
-  const neckAngleDeg = angleBetweenOutgoingRaysDeg(
-    { x: -segmentEndTangent(sBackNeck).x, y: -segmentEndTangent(sBackNeck).y },
-    { x: -segmentEndTangent(sFrontNeck).x, y: -segmentEndTangent(sFrontNeck).y },
-  );
+    const backN = segmentStartPoint(backRefSeg);
+    const backP = segmentEndPoint(backRefSeg);
+    const frontN = segmentStartPoint(frontRefSeg);
+    const frontP = segmentEndPoint(frontRefSeg);
 
-  // В точке SP обе дуги проймы начинаются (p0 = SP), поэтому лучи вдоль кривых ОТ точки SP = +startTangent
-  const spAngleDeg = angleBetweenOutgoingRaysDeg(
-    segmentStartTangent(sBackArm),
-    segmentStartTangent(sFrontArm),
-  );
+    const shoulderAlign = buildReflectedSeamAlignment(frontN, frontP, backN, backP);
+    const rawFrontOnShoulder = transformContour(front.seamContour, shoulderAlign);
+    const rawShoulderBox = unionBoxes(
+      computeContourBoundingBox(back.seamContour),
+      computeContourBoundingBox(rawFrontOnShoulder),
+    );
 
-  const shoulderBox = unionBoxes(
-    computeContourBoundingBox(shoulderBackContour),
-    computeContourBoundingBox(shoulderFrontContour),
-  );
+    const sShiftX = padMm - rawShoulderBox.minX;
+    const sShiftY = padMm - rawShoulderBox.minY;
 
-  const shoulderGroup: TruingAssemblyGroup = {
-    id: 'shoulder',
-    title: '1. Сопряжение по плечевому шву',
-    subtitle: 'Открытая пройма под рукав и переход ростка в горловину',
-    backSeamContour: shoulderBackContour,
-    frontSeamContour: shoulderFrontContour,
-    sharedSeamStart: segmentStartPoint(sBackSh),
-    sharedSeamEnd: segmentEndPoint(sBackSh),
-    seamDiffMm: Math.abs(segmentLength(backShoulder) - segmentLength(frontShoulder)),
-    junctions: [
-      {
-        id: 'hps-neck',
-        title: 'ВТП (горловина)',
-        position: segmentStartPoint(sBackSh),
-        angleDeg: neckAngleDeg,
-        deviationFrom180Deg: Math.abs(180 - neckAngleDeg),
-        isSmooth: Math.abs(180 - neckAngleDeg) <= 3.0,
-      },
-      {
-        id: 'sp-armscye',
-        title: 'Плечо SP (пройма)',
-        position: segmentEndPoint(sBackSh),
-        angleDeg: spAngleDeg,
-        deviationFrom180Deg: Math.abs(180 - spAngleDeg),
-        isSmooth: Math.abs(180 - spAngleDeg) <= 3.0,
-      },
-    ],
-    boundingBox: shoulderBox,
-  };
+    const shoulderBackContour = translateContour(back.seamContour, sShiftX, sShiftY);
+    const shoulderFrontContour = translateContour(rawFrontOnShoulder, sShiftX, sShiftY);
+
+    const sBackArm = findSeg(shoulderBackContour, 'back-armscye');
+    const sFrontArm = findSeg(shoulderFrontContour, 'front-armscye');
+    const sBackOverlap = findSeg(shoulderBackContour, 'back-armscye-overlap');
+    const sFrontOverlap = findSeg(shoulderFrontContour, 'front-armscye-overlap');
+
+    // В совмещенной точке P_f = P_b дуга 'back-armscye' идет вниз (+startTangent), а отраженная 'front-armscye' — вверх (+startTangent)
+    const spAngleDeg = angleBetweenOutgoingRaysDeg(
+      segmentStartTangent(sBackArm),
+      segmentStartTangent(sFrontArm),
+    );
+
+    const overlapTotalMm =
+      segmentLength(sBackOverlap) + segmentLength(sFrontOverlap);
+    const pAlignedDiffMm = Math.hypot(
+      segmentStartPoint(sBackArm).x - segmentStartPoint(sFrontArm).x,
+      segmentStartPoint(sBackArm).y - segmentStartPoint(sFrontArm).y,
+    );
+
+    shoulderBox = unionBoxes(
+      computeContourBoundingBox(shoulderBackContour),
+      computeContourBoundingBox(shoulderFrontContour),
+    );
+
+    shoulderGroup = {
+      id: 'shoulder',
+      title: '1. Нахлёст на плече (амер. пройма)',
+      subtitle: `Зона взаимного перекрытия проймы ${overlapTotalMm.toFixed(0)} мм • совмещение P_f = P_b`,
+      backSeamContour: shoulderBackContour,
+      frontSeamContour: shoulderFrontContour,
+      sharedSeamStart: { x: backN.x + sShiftX, y: backN.y + sShiftY },
+      sharedSeamEnd: { x: backP.x + sShiftX, y: backP.y + sShiftY },
+      seamDiffMm: pAlignedDiffMm,
+      overlapArcSegments: [sBackOverlap, sFrontOverlap],
+      overlapLengthMm: overlapTotalMm,
+      junctions: [
+        {
+          id: 'sp-armscye',
+          title: 'Плечо P (пройма)',
+          position: segmentStartPoint(sBackArm),
+          angleDeg: spAngleDeg,
+          deviationFrom180Deg: Math.abs(180 - spAngleDeg),
+          isSmooth: Math.abs(180 - spAngleDeg) <= 3.0,
+        },
+      ],
+      boundingBox: shoulderBox,
+    };
+  } else {
+    const backShoulder = findSeg(back.seamContour, 'back-shoulder');
+    const frontShoulder = findSeg(front.seamContour, 'front-shoulder');
+
+    // В режиме разворота правое плечо полочки ('front-shoulder' в X < 0) идет от SP_right к HPS_right
+    const frontShoulderHps = isUnfoldedSnaps
+      ? segmentEndPoint(frontShoulder)
+      : segmentStartPoint(frontShoulder);
+    const frontShoulderSp = isUnfoldedSnaps
+      ? segmentStartPoint(frontShoulder)
+      : segmentEndPoint(frontShoulder);
+
+    const shoulderAlign = isUnfoldedSnaps
+      ? buildDirectSeamAlignment(
+          frontShoulderHps,
+          frontShoulderSp,
+          segmentStartPoint(backShoulder),
+          segmentEndPoint(backShoulder),
+        )
+      : buildReflectedSeamAlignment(
+          frontShoulderHps,
+          frontShoulderSp,
+          segmentStartPoint(backShoulder),
+          segmentEndPoint(backShoulder),
+        );
+
+    const rawFrontOnShoulder = transformContour(front.seamContour, shoulderAlign);
+    const rawShoulderBox = unionBoxes(
+      computeContourBoundingBox(back.seamContour),
+      computeContourBoundingBox(rawFrontOnShoulder),
+    );
+
+    const sShiftX = padMm - rawShoulderBox.minX;
+    const sShiftY = padMm - rawShoulderBox.minY;
+
+    const shoulderBackContour = translateContour(back.seamContour, sShiftX, sShiftY);
+    const shoulderFrontContour = translateContour(rawFrontOnShoulder, sShiftX, sShiftY);
+
+    const sBackNeck = findSeg(shoulderBackContour, 'back-neck');
+    const sBackArm = findSeg(shoulderBackContour, 'back-armscye');
+    const sBackSh = findSeg(shoulderBackContour, 'back-shoulder');
+
+    const sFrontNeck = findSeg(
+      shoulderFrontContour,
+      isUnfoldedSnaps ? 'front-neck-mirror' : 'front-neck',
+    );
+    const sFrontArm = findSeg(
+      shoulderFrontContour,
+      isUnfoldedSnaps ? 'front-armscye-mirror' : 'front-armscye',
+    );
+
+    const frontNeckOutRay = isUnfoldedSnaps
+      ? segmentStartTangent(sFrontNeck)
+      : { x: -segmentEndTangent(sFrontNeck).x, y: -segmentEndTangent(sFrontNeck).y };
+    const neckAngleDeg = angleBetweenOutgoingRaysDeg(
+      { x: -segmentEndTangent(sBackNeck).x, y: -segmentEndTangent(sBackNeck).y },
+      frontNeckOutRay,
+    );
+
+    const frontArmOutRay = isUnfoldedSnaps
+      ? { x: -segmentEndTangent(sFrontArm).x, y: -segmentEndTangent(sFrontArm).y }
+      : segmentStartTangent(sFrontArm);
+    const spAngleDeg = angleBetweenOutgoingRaysDeg(
+      segmentStartTangent(sBackArm),
+      frontArmOutRay,
+    );
+
+    shoulderBox = unionBoxes(
+      computeContourBoundingBox(shoulderBackContour),
+      computeContourBoundingBox(shoulderFrontContour),
+    );
+
+    shoulderGroup = {
+      id: 'shoulder',
+      title: isUnfoldedSnaps
+        ? '1. Правое плечо (стачной шов)'
+        : '1. Сопряжение по плечевому шву',
+      subtitle: 'Открытая пройма под рукав и переход ростка в горловину',
+      backSeamContour: shoulderBackContour,
+      frontSeamContour: shoulderFrontContour,
+      sharedSeamStart: segmentStartPoint(sBackSh),
+      sharedSeamEnd: segmentEndPoint(sBackSh),
+      seamDiffMm: Math.abs(segmentLength(backShoulder) - segmentLength(frontShoulder)),
+      junctions: [
+        {
+          id: 'hps-neck',
+          title: 'ВТП (горловина)',
+          position: segmentStartPoint(sBackSh),
+          angleDeg: neckAngleDeg,
+          deviationFrom180Deg: Math.abs(180 - neckAngleDeg),
+          isSmooth: Math.abs(180 - neckAngleDeg) <= 3.0,
+        },
+        {
+          id: 'sp-armscye',
+          title: 'Плечо SP (пройма)',
+          position: segmentEndPoint(sBackSh),
+          angleDeg: spAngleDeg,
+          deviationFrom180Deg: Math.abs(180 - spAngleDeg),
+          isSmooth: Math.abs(180 - spAngleDeg) <= 3.0,
+        },
+      ],
+      boundingBox: shoulderBox,
+    };
+  }
 
   // --- УЗЕЛ 2: Боковой шов (Спинка + отраженная Полочка по линии Arm_side -> Hem_side) ---
   const backSide = findSeg(back.seamContour, 'back-side');
@@ -345,13 +501,100 @@ export function buildSeamTruingInspection(
     boundingBox: sideBox,
   };
 
-  const allJunctions = [...shoulderGroup.junctions, ...sideGroup.junctions];
+  const groups: TruingAssemblyGroup[] = [shoulderGroup, sideGroup];
+  let maxRightX = sideBox.maxX;
+  let maxBottomY = Math.max(shoulderBox.maxY, sideBox.maxY);
+  let snapsAlignedOk = true;
+
+  // --- УЗЕЛ 3 (только для режима кнопок на левом плече): Совмещение нахлёста и меток кнопок Ø9 мм ---
+  if (
+    isUnfoldedSnaps &&
+    back.snapMarkers &&
+    front.snapMarkers &&
+    back.snapMarkers.length > 0 &&
+    front.snapMarkers.length === back.snapMarkers.length
+  ) {
+    const backPlacketNeck = findSeg(back.seamContour, 'back-placket-neck');
+    const backPlacketArm = findSeg(back.seamContour, 'back-placket-arm');
+    const frontPlacketNeck = findSeg(front.seamContour, 'front-placket-neck');
+    const frontPlacketArm = findSeg(front.seamContour, 'front-placket-arm');
+
+    // Исходная линия левого плеча на Спинке: от конца 'back-placket-neck' (leftHps) к началу 'back-placket-arm' (leftSp)
+    const backLeftHps = segmentEndPoint(backPlacketNeck);
+    const backLeftSp = segmentStartPoint(backPlacketArm);
+    // Исходная линия левого плеча на Полочке: от начала 'front-placket-neck' (leftHps) к концу 'front-placket-arm' (leftSp)
+    const frontLeftHps = segmentStartPoint(frontPlacketNeck);
+    const frontLeftSp = segmentEndPoint(frontPlacketArm);
+
+    const snapOverlayAlign = buildReflectedSeamAlignment(
+      frontLeftHps,
+      frontLeftSp,
+      backLeftHps,
+      backLeftSp,
+    );
+
+    const rawFrontOnSnaps = transformContour(front.seamContour, snapOverlayAlign);
+    const rawSnapsBox = unionBoxes(
+      computeContourBoundingBox(back.seamContour),
+      computeContourBoundingBox(rawFrontOnSnaps),
+    );
+
+    const snShiftX = maxRightX + gapBetweenGroupsMm - rawSnapsBox.minX;
+    const snShiftY =
+      padMm + Math.max(0, (shoulderBox.height - rawSnapsBox.height) * 0.35) - rawSnapsBox.minY;
+
+    const snapsBackContour = translateContour(back.seamContour, snShiftX, snShiftY);
+    const snapsFrontContour = translateContour(rawFrontOnSnaps, snShiftX, snShiftY);
+    const snapsBox = unionBoxes(
+      computeContourBoundingBox(snapsBackContour),
+      computeContourBoundingBox(snapsFrontContour),
+    );
+
+    const snapPairs: TruingSnapPairCheck[] = back.snapMarkers.map(
+      (bSnap: SnapMarker, idx: number) => {
+        const fSnap = front.snapMarkers![idx];
+        const bPt = { x: bSnap.center.x + snShiftX, y: bSnap.center.y + snShiftY };
+        const fAligned = applyTransformToPoint(fSnap.center, snapOverlayAlign);
+        const fPt = { x: fAligned.x + snShiftX, y: fAligned.y + snShiftY };
+        const mismatchMm = Math.hypot(bPt.x - fPt.x, bPt.y - fPt.y);
+        if (mismatchMm > 0.1) snapsAlignedOk = false;
+        return {
+          index: idx + 1,
+          backCenter: bPt,
+          frontCenter: fPt,
+          mismatchMm,
+        };
+      },
+    );
+
+    const maxSnapMismatch = Math.max(0, ...snapPairs.map((sp) => sp.mismatchMm));
+
+    groups.push({
+      id: 'left-shoulder-snaps',
+      title: '3. Левое плечо (кнопки Ø9 мм)',
+      subtitle: `Взаимный нахлёст 20 мм • совпадение центров кнопок Δ = ${maxSnapMismatch.toFixed(2)} мм`,
+      backSeamContour: snapsBackContour,
+      frontSeamContour: snapsFrontContour,
+      sharedSeamStart: { x: backLeftHps.x + snShiftX, y: backLeftHps.y + snShiftY },
+      sharedSeamEnd: { x: backLeftSp.x + snShiftX, y: backLeftSp.y + snShiftY },
+      seamDiffMm: maxSnapMismatch,
+      junctions: [],
+      snapPairs,
+      boundingBox: snapsBox,
+    });
+
+    maxRightX = snapsBox.maxX;
+    maxBottomY = Math.max(maxBottomY, snapsBox.maxY);
+  }
+
+  const allJunctions = groups.flatMap((g) => g.junctions);
 
   return {
-    widthMm: sideBox.maxX + padMm,
-    heightMm: Math.max(shoulderBox.maxY, sideBox.maxY) + padMm,
-    groups: [shoulderGroup, sideGroup],
+    widthMm: maxRightX + padMm,
+    heightMm: maxBottomY + padMm,
+    groups,
     allSmooth:
+      snapsAlignedOk &&
       allJunctions.every((j) => j.isSmooth) &&
       shoulderGroup.seamDiffMm <= 0.5 &&
       sideGroup.seamDiffMm <= 0.5,

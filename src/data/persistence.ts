@@ -1,8 +1,10 @@
 import { sanitizeCurveOverrides } from '../core/geometry/curveOverrides';
 import type {
+  EnvelopeNeckFinish,
   FabricPresetId,
   NecklineShape,
   PrintOptions,
+  ShoulderConstruction,
   SilhouetteMode,
   SleeveStyle,
   TshirtFitOptions,
@@ -12,7 +14,7 @@ import { FIT_DEFAULT, PRINT_DEFAULT, XXXL_DEFAULT } from './presets';
 
 export const STORAGE_KEY = 'silhouette-studio-mvp-state-v5';
 
-export type ActivePreset = 'xxxl' | 'my_size' | 'custom';
+export type ActivePreset = 'xxxl' | 'my_size' | 'baby_62' | 'custom';
 
 export interface PersistedAppState {
   measurements: TshirtMeasurements;
@@ -70,6 +72,9 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
     if (isFiniteNumber(m.wrist) && m.wrist > 0) {
       measurements.wrist = m.wrist;
     }
+    if (isFiniteNumber(m.headCircumference) && m.headCircumference > 0) {
+      measurements.headCircumference = m.headCircumference;
+    }
 
     const printOptions: PrintOptions = {
       ...PRINT_DEFAULT,
@@ -84,7 +89,12 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
 
     const preset = parsed.activePreset;
     const activePreset: ActivePreset =
-      preset === 'xxxl' || preset === 'my_size' || preset === 'custom' ? preset : 'custom';
+      preset === 'xxxl' ||
+      preset === 'my_size' ||
+      preset === 'baby_62' ||
+      preset === 'custom'
+        ? preset
+        : 'custom';
 
     const mergedFit: TshirtFitOptions = {
       ...FIT_DEFAULT,
@@ -100,6 +110,7 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
       fab === 'kulirka_cotton' ||
       fab === 'footer_2thread' ||
       fab === 'interlock' ||
+      fab === 'baby_cotton' ||
       fab === 'custom'
     ) {
       mergedFit.fabricPreset = fab as FabricPresetId;
@@ -133,6 +144,25 @@ export function parsePersistedState(raw: string | null): PersistedAppState | nul
     }
     if (isFiniteNumber(f.bustDartDepthMm) && f.bustDartDepthMm >= 0) {
       mergedFit.bustDartDepthMm = f.bustDartDepthMm;
+    }
+    if (
+      f.shoulderConstruction === 'fold' ||
+      f.shoulderConstruction === 'left_shoulder_snaps' ||
+      f.shoulderConstruction === 'envelope'
+    ) {
+      mergedFit.shoulderConstruction = f.shoulderConstruction as ShoulderConstruction;
+    }
+    if (isFiniteNumber(f.envelopeOverlapMm) && f.envelopeOverlapMm > 0) {
+      mergedFit.envelopeOverlapMm = f.envelopeOverlapMm;
+    }
+    if (
+      f.envelopeNeckFinish === 'binding' ||
+      f.envelopeNeckFinish === 'neckband'
+    ) {
+      mergedFit.envelopeNeckFinish = f.envelopeNeckFinish as EnvelopeNeckFinish;
+    }
+    if (isFiniteNumber(f.envelopeBindingWidthMm) && f.envelopeBindingWidthMm > 0) {
+      mergedFit.envelopeBindingWidthMm = f.envelopeBindingWidthMm;
     }
 
     return {

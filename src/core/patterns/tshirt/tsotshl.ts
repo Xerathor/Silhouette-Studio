@@ -48,11 +48,11 @@ export function solveTsotshlShoulderArcs(
   const w0 = baseTsotshlNeckHalfCm(sshCm);
   const x0 = w0;
   const y0 = 0;
-  const r0 = Math.max(8, shpCm);
+  const r0 = Math.max(3.5, shpCm);
 
   const x1 = 0;
-  const y1 = Math.max(25, dts2Cm);
-  const r1 = Math.max(25, vpkCm);
+  const y1 = Math.max(14, dts2Cm);
+  const r1 = Math.max(14, vpkCm);
 
   const dx = x1 - x0;
   const dy = y1 - y0;
@@ -68,18 +68,18 @@ export function solveTsotshlShoulderArcs(
     const cand2 = { x: xm - (h * dy) / d, y: ym + (h * dx) / d };
     const chosen = cand1.x >= cand2.x ? cand1 : cand2;
 
-    if (chosen.y >= 1.0 && chosen.y <= 9.0) {
+    if (chosen.y >= 0.4 && chosen.y <= 9.0) {
       return {
-        shoulderWidthMm: clamp(Math.round(chosen.x * 20), 360, 680),
-        shoulderSlopeMm: clamp(Math.round(chosen.y * 10), 15, 85),
+        shoulderWidthMm: clamp(Math.round(chosen.x * 20), 160, 680),
+        shoulderSlopeMm: clamp(Math.round(chosen.y * 10), 5, 85),
         exactIntersection: true,
       };
     }
   }
 
   return {
-    shoulderWidthMm: clamp(Math.round(2 * (w0 + r0 * 0.96) * 10), 360, 680),
-    shoulderSlopeMm: 45,
+    shoulderWidthMm: clamp(Math.round(2 * (w0 + r0 * 0.96) * 10), 160, 680),
+    shoulderSlopeMm: shpCm < 8 ? 14 : 45,
     exactIntersection: false,
   };
 }
@@ -98,7 +98,7 @@ export function measurementsMmToTsotshlCm(
   const spXCm = m.shoulderWidth / 20;
   const spYCm = m.shoulderSlope / 10;
 
-  const dts2 = prevHint?.dts2 ?? round1(clamp((m.garmentLength / 10) * 0.55, 36, 52));
+  const dts2 = prevHint?.dts2 ?? round1(clamp((m.garmentLength / 10) * 0.55, 15, 52));
   const shp = round1(Math.hypot(spXCm - w0, spYCm));
   const vpk = round1(Math.hypot(spXCm, dts2 - spYCm));
   const dtp2 = round1(dts2 + (fit.frontHemDrop * 2) / 10);
@@ -140,30 +140,30 @@ export function tsotshlCmToMeasurementsMm(
   );
 
   const measurements: TshirtMeasurements = {
-    chest: clamp(Math.round(cm.sg3 * 20), 840, 1700),
-    waist: clamp(Math.round(cm.st * 20), 700, 1750),
-    hip: clamp(Math.round(cm.sb * 20), 840, 1750),
-    neck: clamp(Math.round(cm.ssh * 20), 320, 600),
+    chest: clamp(Math.round(cm.sg3 * 20), 350, 1700),
+    waist: clamp(Math.round(cm.st * 20), 350, 1750),
+    hip: clamp(Math.round(cm.sb * 20), 350, 1750),
+    neck: clamp(Math.round(cm.ssh * 20), 180, 600),
     shoulderWidth: shoulder.shoulderWidthMm,
     shoulderSlope: shoulder.shoulderSlopeMm,
-    garmentLength: clamp(Math.round(cm.di * 10), 500, 1050),
-    bicep: clamp(Math.round(cm.op * 10), 260, 600),
-    sleeveLength: clamp(Math.round(cm.dr * 10), 150, 720),
+    garmentLength: clamp(Math.round(cm.di * 10), 220, 1050),
+    bicep: clamp(Math.round(cm.op * 10), 110, 600),
+    sleeveLength: clamp(Math.round(cm.dr * 10), 60, 720),
     armscyeDepth:
       cm.vprz !== undefined && cm.vprz > 0
-        ? clamp(Math.round(cm.vprz * 10), 180, 340)
+        ? clamp(Math.round(cm.vprz * 10), 80, 340)
         : undefined,
     backHalfWidth:
       cm.shs !== undefined && cm.shs > 0
-        ? clamp(Math.round(cm.shs * 10), 140, 360)
+        ? clamp(Math.round(cm.shs * 10), 75, 360)
         : undefined,
     chestHalfWidth:
       cm.shg2 !== undefined && cm.shg2 > 0
-        ? clamp(Math.round(cm.shg2 * 10), 130, 350)
+        ? clamp(Math.round(cm.shg2 * 10), 70, 350)
         : undefined,
     wrist:
       cm.oz !== undefined && cm.oz > 0
-        ? clamp(Math.round(cm.oz * 10), 130, 320)
+        ? clamp(Math.round(cm.oz * 10), 85, 320)
         : undefined,
   };
 

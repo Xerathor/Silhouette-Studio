@@ -4,12 +4,16 @@ export interface MetricsPanelProps {
   metrics: PatternMetrics;
   tileGrid: TileGrid;
   targetEasePercent: number;
+  isNeckTight?: boolean;
+  headCircumferenceMm?: number;
 }
 
 export function MetricsPanel({
   metrics,
   tileGrid,
   targetEasePercent,
+  isNeckTight: isNeckTightProp,
+  headCircumferenceMm,
 }: MetricsPanelProps) {
   const ease = metrics.sleeveCapEaseActualPercent;
   const isEaseInNorm =
@@ -26,7 +30,7 @@ export function MetricsPanel({
   const chestHalfCm = metrics.chestGarmentWidthMm / 20;
   const hemHalfCm = metrics.hemGarmentWidthMm / 20;
   const hasFlare = Math.abs(chestHalfCm - hemHalfCm) >= 0.2;
-  const isNeckTight = metrics.totalNeckMm < 520;
+  const isNeckTight = isNeckTightProp ?? metrics.totalNeckMm < 520;
 
   return (
     <section className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 text-xs">
@@ -113,15 +117,46 @@ export function MetricsPanel({
                 : 'bg-white'
             }`}
           >
-            <div className="text-[11px] text-slate-500">Шов горловины → бейка</div>
+            <div className="text-[11px] text-slate-500">
+              {metrics.envelopeOpenNeckMm !== undefined
+                ? 'Раскрытие горловины (проход)'
+                : 'Шов горловины → бейка'}
+            </div>
             <div className="font-mono font-semibold text-slate-900">
-              {metrics.totalNeckMm.toFixed(0)} → {metrics.neckbandLengthMm.toFixed(0)} мм{' '}
-              <span className="text-[10.5px] font-normal text-slate-500">
-                ({(metrics.totalNeckMm / 20).toFixed(1)} см вдвое)
-              </span>
+              {metrics.envelopeOpenNeckMm !== undefined ? (
+                <>
+                  {metrics.envelopeOpenNeckMm.toFixed(0)} мм{' '}
+                  <span className="text-[10.5px] font-normal text-slate-500">
+                    (бейки {metrics.neckbandLengthMm.toFixed(0)}/
+                    {(metrics.neckbandBackLengthMm ?? 0).toFixed(0)})
+                  </span>
+                </>
+              ) : (
+                <>
+                  {metrics.totalNeckMm.toFixed(0)} →{' '}
+                  {metrics.neckbandLengthMm.toFixed(0)} мм{' '}
+                  <span className="text-[10.5px] font-normal text-slate-500">
+                    ({(metrics.totalNeckMm / 20).toFixed(1)} см вдвое)
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
+
+        {metrics.envelopeOpenNeckMm !== undefined && (
+          <div
+            className={`rounded border px-2.5 py-1.5 text-[11px] font-medium ${
+              metrics.envelopeOpenNeckMm >= (headCircumferenceMm ?? 400) + 20
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {metrics.envelopeOpenNeckMm >= (headCircumferenceMm ?? 400) + 20
+              ? `✓ Свободно проходит голова ${((headCircumferenceMm ?? 400) / 10).toFixed(0)} см (${metrics.envelopeOpenNeckMm.toFixed(0)} мм ≥ ${(headCircumferenceMm ?? 400) + 20} мм), кнопки не нужны`
+              : `Раскрытие ${metrics.envelopeOpenNeckMm.toFixed(0)} мм близко к обхвату головы (${((headCircumferenceMm ?? 400) / 10).toFixed(0)} см)`}
+          </div>
+        )}
 
         {/* Количество листов A4 */}
         <div className="flex items-center justify-between rounded border border-blue-100 bg-blue-50/70 px-2.5 py-1.5">

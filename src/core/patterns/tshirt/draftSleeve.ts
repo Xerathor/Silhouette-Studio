@@ -187,7 +187,8 @@ export function solveSleeveCapHeight(params: {
   iterations: number;
 } {
   const evalAt = (h: number) => {
-    const effLen = Math.max(params.sleeveLengthMm, h + 45);
+    const minUnderarmMm = params.halfBicepMm >= 120 ? 45 : 18;
+    const effLen = Math.max(params.sleeveLengthMm, h + minUnderarmMm);
     return buildSleeveCapForHeight(
       params.halfBicepMm,
       h,
@@ -268,14 +269,24 @@ export function draftSleeve(
   const easePercent = clamp(fit.sleeveCapEasePercent, 0, 4);
   const capTargetMm = armscyeTotalMm * (1 + easePercent / 100);
 
-  const bicepWidthMm = Math.max(240, measurements.bicep + fit.bicepEase);
+  const rawBicepFull = measurements.bicep + fit.bicepEase;
+  const isChildSleeve = rawBicepFull < 240;
+  const bicepWidthMm = Math.max(isChildSleeve ? 130 : 240, rawBicepFull);
   const halfBicepMm = bicepWidthMm / 2;
 
   const sleeveStyle = fit.sleeveStyle ?? 'short';
-  const wristMm = clamp(measurements.wrist ?? 190, 130, 320);
+  const wristMm = clamp(
+    measurements.wrist ?? (isChildSleeve ? 110 : 190),
+    isChildSleeve ? 85 : 130,
+    320,
+  );
 
   let targetSleeveLengthMm = measurements.sleeveLength;
-  let taperPerSideMm = clamp(bicepWidthMm * 0.025, 10, 15);
+  let taperPerSideMm = isChildSleeve
+    ? targetSleeveLengthMm >= 160
+      ? clamp(bicepWidthMm * 0.1, 12, 22)
+      : clamp(bicepWidthMm * 0.035, 5, 12)
+    : clamp(bicepWidthMm * 0.025, 10, 15);
 
   if (sleeveStyle === 'three_quarter') {
     targetSleeveLengthMm =
@@ -435,8 +446,20 @@ export function draftSleeve(
     cutContour,
     notches,
     grainline: {
-      start: { x: 0, y: Math.max(24, capHeightMm * 0.22) },
-      end: { x: 0, y: Math.max(64, effectiveBottomY - 24) },
+      start: {
+        x: effectiveBottomY < 130 ? -Math.round(halfBicepMm * 0.42) : 0,
+        y:
+          effectiveBottomY < 130
+            ? Math.max(18, Math.round(capHeightMm * 0.42))
+            : Math.max(24, capHeightMm * 0.22),
+      },
+      end: {
+        x: effectiveBottomY < 130 ? -Math.round(halfBicepMm * 0.42) : 0,
+        y:
+          effectiveBottomY < 130
+            ? Math.max(34, Math.round(effectiveBottomY - 10))
+            : Math.max(64, effectiveBottomY - 24),
+      },
       label: 'ДОЛЕВАЯ',
     },
     label: {

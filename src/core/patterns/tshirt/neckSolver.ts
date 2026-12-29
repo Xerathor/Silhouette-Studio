@@ -2,6 +2,11 @@ import type { CubicBezierSegment, Point, TshirtFitOptions, TshirtMeasurements } 
 import { cubicLength } from '../../geometry/bezier';
 import { applySegmentOverride } from '../../geometry/curveOverrides';
 import { addPoints, clamp, scalePoint } from '../../geometry/math';
+import {
+  buildEnvelopeShoulderExtension,
+  computeBaseBackArmscye,
+  computeBaseFrontArmscye,
+} from './envelopeNeck';
 import { computeBodySharedParams } from './shared';
 
 export interface SolvedNeckParams {
@@ -22,6 +27,57 @@ export function evaluateNeckLengthsFast(
   fit: TshirtFitOptions,
 ): { totalNeckMm: number; neckbandLengthMm: number; neckHalfWidthMm: number } {
   const shared = computeBodySharedParams(measurements, fit);
+
+  if (fit.shoulderConstruction === 'envelope') {
+    const backHps = shared.backHps;
+    const frontHps = shared.frontHps;
+    const rawBackDepth = clamp(fit.backNeckDepth, 8, shared.armscyeDepthMm * 0.45);
+    const cbNeckY = Math.max(4, backHps.y + rawBackDepth);
+    const rawFrontDepth = clamp(
+      fit.frontNeckDepth,
+      Math.max(20, rawBackDepth + 12),
+      shared.armscyeDepthMm * 0.85,
+    );
+    const cfNeckY = clamp(
+      frontHps.y + rawFrontDepth,
+      frontHps.y + 24,
+      shared.armscyeDepthMm * 0.92,
+    );
+    const backArm = computeBaseBackArmscye(measurements, fit, shared);
+    const frontArm = computeBaseFrontArmscye(measurements, fit, shared);
+    const backEnv = buildEnvelopeShoulderExtension({
+      pieceKind: 'back',
+      centerNeckY: cbNeckY,
+      ownHps: shared.backHps,
+      ownSp: shared.backSp,
+      ownBaseArmscye: backArm,
+      mateHps: shared.frontHps,
+      mateSp: shared.frontSp,
+      mateBaseArmscye: frontArm,
+      fit,
+    });
+    const frontEnv = buildEnvelopeShoulderExtension({
+      pieceKind: 'front',
+      centerNeckY: cfNeckY,
+      ownHps: shared.frontHps,
+      ownSp: shared.frontSp,
+      ownBaseArmscye: frontArm,
+      mateHps: shared.backHps,
+      mateSp: shared.backSp,
+      mateBaseArmscye: backArm,
+      fit,
+    });
+    const totalNeckMm =
+      2 *
+      (cubicLength(backEnv.envelopeNeckSegment) +
+        cubicLength(frontEnv.envelopeNeckSegment));
+    const stretchFactor = clamp(fit.neckbandStretchFactor, 0.65, 0.98);
+    return {
+      totalNeckMm,
+      neckbandLengthMm: 2 * cubicLength(frontEnv.envelopeNeckSegment) * stretchFactor + 20,
+      neckHalfWidthMm: shared.neckHalfWidthMm,
+    };
+  }
 
   // 1. Горловина спинки (идентично draftBack.ts, включая режим «лодочка»)
   const isBoat = fit.necklineShape === 'boat';
@@ -99,8 +155,9 @@ export function evaluateNeckLengthsFast(
 
   const totalNeckMm = 2 * (cubicLength(backNeck) + cubicLength(frontNeck));
   const stretchFactor = clamp(fit.neckbandStretchFactor, 0.65, 0.98);
+  const openExtra = fit.shoulderConstruction === 'left_shoulder_snaps' ? 20 : 0;
   const neckbandLengthMm =
-    totalNeckMm * stretchFactor + (isVNeck ? 20 : 0);
+    (totalNeckMm + openExtra) * stretchFactor + (isVNeck ? 20 : 0);
 
   return {
     totalNeckMm,
@@ -120,12 +177,13 @@ export function solveNeckForTargetSeamMm(
   fit: TshirtFitOptions,
   targetSeamMm: number,
 ): SolvedNeckParams {
-  const safeTargetMm = clamp(targetSeamMm, 400, 820);
+  const isChildScale = measurements.shoulderWidth < 300;
+  const safeTargetMm = clamp(targetSeamMm, isChildScale ? 220 : 400, 820);
   const baseNeckHalf = measurements.neck / 6;
-  // Оставляем минимум 85 мм проекции плеча
+  const minRemShoulderX = isChildScale ? 24 : 85;
   const maxSafeExtra = clamp(
-    measurements.shoulderWidth / 2 - baseNeckHalf - 85,
-    25,
+    measurements.shoulderWidth / 2 - baseNeckHalf - minRemShoulderX,
+    isChildScale ? 8 : 25,
     85,
   );
 

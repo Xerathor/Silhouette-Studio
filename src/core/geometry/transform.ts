@@ -136,6 +136,11 @@ export function rotatePatternPiece(
     labelPos: mk.labelPos ? applyTransformToPoint(mk.labelPos, finalTr) : undefined,
   }));
 
+  const snapMarkers = piece.snapMarkers?.map((sm) => ({
+    ...sm,
+    center: applyTransformToPoint(sm.center, finalTr),
+  }));
+
   return {
     ...piece,
     rotationDeg: nextRot,
@@ -145,6 +150,7 @@ export function rotatePatternPiece(
     grainline,
     foldLine,
     internalPaths,
+    snapMarkers,
     label: {
       ...piece.label,
       position: applyTransformToPoint(piece.label.position, finalTr),

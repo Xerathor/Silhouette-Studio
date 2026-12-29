@@ -17,9 +17,20 @@ import {
   segmentLength,
 } from '../../geometry/bezier';
 import { applySegmentOverride } from '../../geometry/curveOverrides';
-import { addPoints, clamp, scalePoint, subPoints } from '../../geometry/math';
+import { addPoints, clamp, scalePoint } from '../../geometry/math';
 import { buildOffsetContour, projectNotchToCutContour } from '../../geometry/offset';
+import {
+  buildEnvelopeShoulderExtension,
+  computeBaseBackArmscye,
+  computeBaseFrontArmscye,
+} from './envelopeNeck';
 import { buildBodySideSeamSegment, type BodySharedParams } from './shared';
+import {
+  buildLeftShoulderPlacket,
+  LEFT_SHOULDER_PLACKET_TURN_UNDER_MM,
+  mirrorNotchAcrossX,
+  reflectAndReverseSegmentX,
+} from './shoulderSnaps';
 
 export interface DraftBackResult {
   piece: PatternPiece;
@@ -93,48 +104,10 @@ export function draftBack(
   };
 
   // 3. Пройма спинки (SP -> Arm_side): 90° к плечу в SP и 90° к боковому шву в Arm_side
-  const deltaY = Math.max(80, shared.armSide.y - sp.y);
-  const deltaX = Math.max(15, shared.armSide.x - sp.x);
-
-  const maxSafeL1 = (0.82 * deltaY) / Math.max(0.25, shared.shoulderDownPerp.y);
-  const armL1 = Math.min(0.52 * deltaY, maxSafeL1);
-  let armL2 = clamp(0.62 * deltaX + 26, 28, shared.armSide.x - 35);
-
-  const armC1: Point = addPoints(sp, scalePoint(shared.shoulderDownPerp, armL1));
-
-  // Прямой учет мерки Шс (1/2 ширины спины ЦОТШЛ), если она явно задана портным:
-  // подбираем длину нижнего рычага armL2 вдоль касательной 90°, чтобы в средней трети (t=0.5)
-  // ширина спинки проходила через целевую координату (Шс + 1/4 прибавки к груди).
-  if (measurements.backHalfWidth !== undefined && measurements.backHalfWidth > 0) {
-    const targetMidX = clamp(
-      measurements.backHalfWidth + fit.chestEase * 0.12,
-      hps.x + 45,
-      shared.armSide.x - 8,
-    );
-    // Из формулы кубической кривой Безье при t = 0.5:
-    // B_x(0.5) = 0.125*sp.x + 0.375*armC1.x + 0.375*(armSide.x - armL2*tx) + 0.125*armSide.x
-    const tx = Math.max(0.2, shared.armscyeEndTangent.x);
-    const baseMidX = 0.125 * sp.x + 0.375 * armC1.x + 0.5 * shared.armSide.x;
-    const solvedL2 = (baseMidX - targetMidX) / (0.375 * tx);
-    armL2 = clamp(solvedL2, 20, shared.armSide.x - 30);
-  }
-
-  const armC2: Point = subPoints(
-    shared.armSide,
-    scalePoint(shared.armscyeEndTangent, armL2),
-  );
-
-  const armscyeSegment: CubicBezierSegment = applySegmentOverride(
-    {
-      kind: 'cubic',
-      p0: { ...sp },
-      c1: armC1,
-      c2: armC2,
-      p3: { ...shared.armSide },
-      edgeType: 'seam',
-      label: 'back-armscye',
-    },
-    fit.curveOverrides,
+  const armscyeSegment: CubicBezierSegment = computeBaseBackArmscye(
+    measurements,
+    fit,
+    shared,
   );
 
   // 4. Боковой шов (Arm_side -> Hem_side)
@@ -172,7 +145,9 @@ export function draftBack(
       ? applySegmentOverride(rawHemSegment, fit.curveOverrides)
       : rawHemSegment;
 
-  // 6. Центр спинки — сгиб (CB_hem -> CB_neck, припуск = 0 мм)
+  // 6. Центр спинки — сгиб (CB_hem -> CB_neck, припуск = 0 мм), полный разворот под кнопки ИЛИ американская пройма со сгибом
+  const hasLeftShoulderSnaps = fit.shoulderConstruction === 'left_shoulder_snaps';
+  const isEnvelopeNeck = fit.shoulderConstruction === 'envelope';
   const foldSegment: LineSegment = {
     kind: 'line',
     p0: cbHem,
@@ -181,77 +156,165 @@ export function draftBack(
     label: 'back-fold',
   };
 
-  const seamContour: Contour = {
-    closed: true,
-    segments: [
-      neckSegment,
-      shoulderSegment,
-      armscyeSegment,
-      sideSegment,
-      hemSegment,
-      foldSegment,
-    ],
-  };
+  const placketBuild = hasLeftShoulderSnaps
+    ? buildLeftShoulderPlacket({
+        pieceKind: 'back',
+        hpsPos: hps,
+        spPos: sp,
+        centerNeckY: cbNeckY,
+        centerHemY: shared.garmentLengthMm,
+      })
+    : null;
+
+  const envelopeBuild = isEnvelopeNeck
+    ? buildEnvelopeShoulderExtension({
+        pieceKind: 'back',
+        centerNeckY: cbNeckY,
+        ownHps: hps,
+        ownSp: sp,
+        ownBaseArmscye: armscyeSegment,
+        mateHps: shared.frontHps,
+        mateSp: shared.frontSp,
+        mateBaseArmscye: computeBaseFrontArmscye(measurements, fit, shared),
+        fit,
+      })
+    : null;
+
+  const effectiveNeckSegment = envelopeBuild
+    ? envelopeBuild.envelopeNeckSegment
+    : neckSegment;
+
+  const seamContour: Contour =
+    hasLeftShoulderSnaps && placketBuild
+      ? {
+          closed: true,
+          segments: [
+            neckSegment,
+            shoulderSegment,
+            armscyeSegment,
+            sideSegment,
+            hemSegment,
+            reflectAndReverseSegmentX(hemSegment, 'back-hem-mirror'),
+            reflectAndReverseSegmentX(sideSegment, 'back-side-mirror'),
+            reflectAndReverseSegmentX(armscyeSegment, 'back-armscye-mirror'),
+            ...placketBuild.placketSegmentsCW,
+            reflectAndReverseSegmentX(neckSegment, 'back-neck-mirror'),
+          ],
+        }
+      : isEnvelopeNeck && envelopeBuild
+        ? {
+            closed: true,
+            segments: [
+              envelopeBuild.envelopeNeckSegment,
+              envelopeBuild.armscyeOverlapSegment,
+              armscyeSegment,
+              sideSegment,
+              hemSegment,
+              foldSegment,
+            ],
+          }
+        : {
+            closed: true,
+            segments: [
+              neckSegment,
+              shoulderSegment,
+              armscyeSegment,
+              sideSegment,
+              hemSegment,
+              foldSegment,
+            ],
+          };
 
   const cutContour = buildOffsetContour(seamContour, {
     seamAllowance: fit.seamAllowance,
     hemAllowance: fit.hemAllowance,
+    placketAllowance: LEFT_SHOULDER_PLACKET_TURN_UNDER_MM,
   });
 
-  // Парные надсечки на пройме спинки: на расстоянии 80 мм и 90 мм (шаг 10 мм) от Arm_side
+  // Парные надсечки на пройме спинки: на расстоянии 80 мм и 90 мм (шаг 10 мм) от Arm_side (масштабируются для малышей)
   const armscyeLen = cubicLength(armscyeSegment);
-  const notch1Dist = Math.min(80, armscyeLen * 0.65);
-  const notch2Dist = Math.min(notch1Dist + 10, armscyeLen * 0.75);
+  const notch1Dist =
+    armscyeLen < 160
+      ? Math.round(armscyeLen * 0.38)
+      : Math.min(80, armscyeLen * 0.65);
+  const notchStep = armscyeLen < 160 ? 7 : 10;
+  const notch2Dist = Math.min(notch1Dist + notchStep, armscyeLen * 0.75);
 
   const sample1 = pointOnChainFromEnd([armscyeSegment], notch1Dist);
   const sample2 = pointOnChainFromEnd([armscyeSegment], notch2Dist);
 
+  const rawNotch1: Omit<Notch, 'cutPoint'> = {
+    id: 'back-armscye-1',
+    seamPoint: sample1.point,
+    inwardNormal: sample1.inwardNormal,
+    lengthMm: 5,
+    arcDistanceMm: notch1Dist,
+    label: 'Спинка 1',
+  };
+  const rawNotch2: Omit<Notch, 'cutPoint'> = {
+    id: 'back-armscye-2',
+    seamPoint: sample2.point,
+    inwardNormal: sample2.inwardNormal,
+    lengthMm: 5,
+    arcDistanceMm: notch2Dist,
+    label: 'Спинка 2',
+  };
+
   const notches: Notch[] = [
-    projectNotchToCutContour(
-      {
-        id: 'back-armscye-1',
-        seamPoint: sample1.point,
-        inwardNormal: sample1.inwardNormal,
-        lengthMm: 5,
-        arcDistanceMm: notch1Dist,
-        label: 'Спинка 1',
-      },
-      cutContour,
-      fit.seamAllowance,
-    ),
-    projectNotchToCutContour(
-      {
-        id: 'back-armscye-2',
-        seamPoint: sample2.point,
-        inwardNormal: sample2.inwardNormal,
-        lengthMm: 5,
-        arcDistanceMm: notch2Dist,
-        label: 'Спинка 2',
-      },
-      cutContour,
-      fit.seamAllowance,
-    ),
+    projectNotchToCutContour(rawNotch1, cutContour, fit.seamAllowance),
+    projectNotchToCutContour(rawNotch2, cutContour, fit.seamAllowance),
   ];
 
-  // Опциональный боковой разрез внизу (Этап 8.3)
-  const sideSlitMm = clamp(fit.sideSlitHeightMm ?? 0, 0, 160);
-  const internalPaths: InternalMarking[] = [];
-  if (sideSlitMm >= 10) {
-    const slitSample = pointOnChainFromEnd([sideSegment], sideSlitMm);
+  if (hasLeftShoulderSnaps) {
     notches.push(
       projectNotchToCutContour(
-        {
-          id: 'back-side-slit',
-          seamPoint: slitSample.point,
-          inwardNormal: slitSample.inwardNormal,
-          lengthMm: 6,
-          arcDistanceMm: sideSlitMm,
-          label: `Разрез ${sideSlitMm} мм`,
-        },
+        mirrorNotchAcrossX(rawNotch1, 'back-armscye-left-1', 'Спинка Л1'),
+        cutContour,
+        fit.seamAllowance,
+      ),
+      projectNotchToCutContour(
+        mirrorNotchAcrossX(rawNotch2, 'back-armscye-left-2', 'Спинка Л2'),
         cutContour,
         fit.seamAllowance,
       ),
     );
+  }
+
+  if (envelopeBuild) {
+    for (const rn of envelopeBuild.rawOverlapNotches) {
+      notches.push(projectNotchToCutContour(rn, cutContour, fit.seamAllowance));
+    }
+  }
+
+  // Опциональный боковой разрез внизу (Этап 8.3)
+  const sideSlitMm = clamp(fit.sideSlitHeightMm ?? 0, 0, 160);
+  const internalPaths: InternalMarking[] = placketBuild
+    ? [...placketBuild.internalMarkings]
+    : envelopeBuild
+      ? [...envelopeBuild.internalMarkings]
+      : [];
+  if (sideSlitMm >= 10) {
+    const slitSample = pointOnChainFromEnd([sideSegment], sideSlitMm);
+    const rawSlitNotch: Omit<Notch, 'cutPoint'> = {
+      id: 'back-side-slit',
+      seamPoint: slitSample.point,
+      inwardNormal: slitSample.inwardNormal,
+      lengthMm: 6,
+      arcDistanceMm: sideSlitMm,
+      label: `Разрез ${sideSlitMm} мм`,
+    };
+    notches.push(
+      projectNotchToCutContour(rawSlitNotch, cutContour, fit.seamAllowance),
+    );
+    if (hasLeftShoulderSnaps) {
+      notches.push(
+        projectNotchToCutContour(
+          mirrorNotchAcrossX(rawSlitNotch, 'back-side-slit-left'),
+          cutContour,
+          fit.seamAllowance,
+        ),
+      );
+    }
     internalPaths.push({
       id: 'back-slit-facing',
       dashed: true,
@@ -274,9 +337,17 @@ export function draftBack(
     });
   }
 
-  const grainX = shared.halfBodyWidthMm * 0.28;
-  const grainTopY = Math.max(cbNeckY + 110, shared.armscyeDepthMm * 0.75);
-  const grainBottomY = Math.max(grainTopY + 140, shared.garmentLengthMm - 110);
+  const isCompactTorso = shared.garmentLengthMm < 450;
+  // В режиме разворота разносим стрелку ДОЛЕВАЯ в левую половину (-0.48 полуширины), чтобы она не пересекалась ни с осью СЕРЕДИНА ДЕТАЛИ, ни с биркой
+  const grainX = hasLeftShoulderSnaps
+    ? -Math.round(shared.halfBodyWidthMm * 0.48)
+    : shared.halfBodyWidthMm * 0.28;
+  const grainTopY = isCompactTorso
+    ? Math.round(shared.armscyeDepthMm + 16)
+    : Math.max(cbNeckY + 110, shared.armscyeDepthMm * 0.75);
+  const grainBottomY = isCompactTorso
+    ? Math.round(shared.garmentLengthMm - 22)
+    : Math.max(grainTopY + 140, shared.garmentLengthMm - 110);
 
   const piece: PatternPiece = {
     id: 'back',
@@ -290,22 +361,42 @@ export function draftBack(
       end: { x: grainX, y: grainBottomY },
       label: 'ДОЛЕВАЯ',
     },
-    foldLine: {
-      start: { x: 0, y: cbNeckY + 45 },
-      end: { x: 0, y: shared.garmentLengthMm - 45 },
-      inwardNormal: { x: 1, y: 0 },
-      label: 'СГИБ ТКАНИ (ПРИПУСК 0 ММ)',
-    },
+    foldLine: hasLeftShoulderSnaps
+      ? undefined
+      : {
+          start: { x: 0, y: cbNeckY + (isCompactTorso ? 22 : 45) },
+          end: { x: 0, y: shared.garmentLengthMm - (isCompactTorso ? 22 : 45) },
+          inwardNormal: { x: 1, y: 0 },
+          label: 'СГИБ ТКАНИ (ПРИПУСК 0 ММ)',
+        },
     internalPaths: internalPaths.length > 0 ? internalPaths : undefined,
+    snapMarkers: placketBuild?.snapMarkers,
     label: {
       position: {
-        x: shared.halfBodyWidthMm * 0.36,
-        y: shared.armscyeDepthMm + 115,
+        x: hasLeftShoulderSnaps ? 0 : shared.halfBodyWidthMm * 0.36,
+        y: isCompactTorso
+          ? Math.round(
+              shared.armscyeDepthMm +
+                (shared.garmentLengthMm - shared.armscyeDepthMm) * 0.35,
+            )
+          : shared.armscyeDepthMm + 115,
       },
-      title: 'Спинка (1/2 со сгибом)',
+      title: hasLeftShoulderSnaps
+        ? 'Спинка (в разворот)'
+        : isEnvelopeNeck
+          ? 'Спинка (амер. пройма)'
+          : 'Спинка (1/2 со сгибом)',
       size: sizeLabel,
-      cutQuantity: 'Кроить: 1 дет. со сгибом',
-      allowanceInfo: `Припуски: швы ${fit.seamAllowance} мм, низ ${fit.hemAllowance} мм, сгиб 0 мм`,
+      cutQuantity: hasLeftShoulderSnaps
+        ? 'Кроить: 1 дет. (в разворот, левое плечо — с застёжкой)'
+        : isEnvelopeNeck
+          ? 'Кроить: 1 дет. со сгибом (нахлёст снизу)'
+          : 'Кроить: 1 дет. со сгибом',
+      allowanceInfo: hasLeftShoulderSnaps
+        ? `Припуски: швы ${fit.seamAllowance} мм, низ ${fit.hemAllowance} мм, планка ${LEFT_SHOULDER_PLACKET_TURN_UNDER_MM} мм`
+        : isEnvelopeNeck
+          ? `Припуски: швы ${fit.seamAllowance} мм, низ ${fit.hemAllowance} мм, горловина ${(fit.envelopeNeckFinish ?? 'binding') === 'binding' ? '0 мм (окантовка)' : `${fit.seamAllowance} мм`}`
+          : `Припуски: швы ${fit.seamAllowance} мм, низ ${fit.hemAllowance} мм, сгиб 0 мм`,
       generatedDate,
     },
     boundingBox: computeContourBoundingBox(seamContour),
@@ -314,12 +405,12 @@ export function draftBack(
 
   return {
     piece,
-    neckSegment,
+    neckSegment: effectiveNeckSegment,
     shoulderSegment,
     armscyeSegment,
     sideSegment,
     hemSegment,
-    neckLengthMm: cubicLength(neckSegment),
+    neckLengthMm: cubicLength(effectiveNeckSegment),
     shoulderLengthMm: segmentLength(shoulderSegment),
     armscyeLengthMm: armscyeLen,
     sideLengthMm: segmentLength(sideSegment),

@@ -16,6 +16,8 @@ import type {
   TshirtMeasurements,
 } from './core/types';
 import {
+  BABY_62_FIT,
+  BABY_62_PRESET,
   FIT_DEFAULT,
   MY_SIZE_FIT,
   MY_SIZE_PRESET,
@@ -84,9 +86,9 @@ export default function App() {
     showBezierDebug: false,
     showAnnotations: true,
   }));
-  const [activePreset, setActivePreset] = useState<'xxxl' | 'my_size' | 'custom'>(
-    () => initialSaved?.activePreset ?? 'my_size',
-  );
+  const [activePreset, setActivePreset] = useState<
+    'xxxl' | 'my_size' | 'baby_62' | 'custom'
+  >(() => initialSaved?.activePreset ?? 'my_size');
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -200,7 +202,12 @@ export default function App() {
   };
 
   const generatedDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const sizeLabel = activePreset === 'my_size' ? 'XXXL (MY_SIZE)' : 'XXXL';
+  const sizeLabel =
+    activePreset === 'baby_62' || measurements.chest < 650
+      ? 'Ребёнок 62 см'
+      : activePreset === 'my_size'
+        ? 'XXXL (MY_SIZE)'
+        : 'XXXL';
 
   // Базовый (неотредактированный вручную) чертёж пересчитывается ТОЛЬКО при смене мерок/посадки,
   // но НЕ при перетаскивании рычагов curveOverrides!
@@ -229,6 +236,10 @@ export default function App() {
       fit.chestPocket,
       fit.sideSlitHeightMm,
       fit.bustDartDepthMm,
+      fit.shoulderConstruction,
+      fit.envelopeOverlapMm,
+      fit.envelopeNeckFinish,
+      fit.envelopeBindingWidthMm,
     ],
   );
 
@@ -385,26 +396,41 @@ export default function App() {
     });
   };
 
-  const handleSelectPreset = (preset: 'xxxl' | 'my_size') => {
-    if (preset === 'my_size') {
+  const handleSelectPreset = (preset: 'xxxl' | 'my_size' | 'baby_62') => {
+    if (preset === 'baby_62') {
+      setMeasurements({ ...BABY_62_PRESET });
+      setFit({
+        ...BABY_62_FIT,
+      });
+      setPrintOptions((prev) => ({
+        ...prev,
+        autoNest: true,
+      }));
+    } else if (preset === 'my_size') {
       setMeasurements({ ...MY_SIZE_PRESET });
       setFit((prev) => ({
         ...prev,
         chestEase: MY_SIZE_FIT.chestEase,
         bellyEase: MY_SIZE_FIT.bellyEase,
+        bicepEase: MY_SIZE_FIT.bicepEase,
         frontHemDrop: MY_SIZE_FIT.frontHemDrop,
         neckWidthExtra: MY_SIZE_FIT.neckWidthExtra,
         frontNeckDepth: MY_SIZE_FIT.frontNeckDepth,
         backNeckDepth: MY_SIZE_FIT.backNeckDepth,
         neckbandFinishedWidth: MY_SIZE_FIT.neckbandFinishedWidth,
         neckbandStretchFactor: MY_SIZE_FIT.neckbandStretchFactor,
+        sleeveCapEasePercent: MY_SIZE_FIT.sleeveCapEasePercent,
+        seamAllowance: MY_SIZE_FIT.seamAllowance,
+        hemAllowance: MY_SIZE_FIT.hemAllowance,
         silhouetteMode: MY_SIZE_FIT.silhouetteMode,
+        fabricPreset: MY_SIZE_FIT.fabricPreset,
         curveOverrides: undefined,
         necklineShape: undefined,
         sleeveStyle: undefined,
         chestPocket: undefined,
         sideSlitHeightMm: undefined,
         bustDartDepthMm: undefined,
+        shoulderConstruction: undefined,
       }));
     } else {
       setMeasurements({ ...XXXL_DEFAULT });
@@ -412,19 +438,25 @@ export default function App() {
         ...prev,
         chestEase: FIT_DEFAULT.chestEase,
         bellyEase: FIT_DEFAULT.bellyEase,
+        bicepEase: FIT_DEFAULT.bicepEase,
         frontHemDrop: FIT_DEFAULT.frontHemDrop,
         neckWidthExtra: FIT_DEFAULT.neckWidthExtra,
         frontNeckDepth: FIT_DEFAULT.frontNeckDepth,
         backNeckDepth: FIT_DEFAULT.backNeckDepth,
         neckbandFinishedWidth: FIT_DEFAULT.neckbandFinishedWidth,
         neckbandStretchFactor: FIT_DEFAULT.neckbandStretchFactor,
+        sleeveCapEasePercent: FIT_DEFAULT.sleeveCapEasePercent,
+        seamAllowance: FIT_DEFAULT.seamAllowance,
+        hemAllowance: FIT_DEFAULT.hemAllowance,
         silhouetteMode: FIT_DEFAULT.silhouetteMode,
+        fabricPreset: FIT_DEFAULT.fabricPreset,
         curveOverrides: undefined,
         necklineShape: undefined,
         sleeveStyle: undefined,
         chestPocket: undefined,
         sideSlitHeightMm: undefined,
         bustDartDepthMm: undefined,
+        shoulderConstruction: undefined,
       }));
     }
     setActivePreset(preset);
@@ -449,19 +481,28 @@ export default function App() {
       setExportError(null);
       setIsExportingPattern(true);
       const { exportPatternPdf } = await import('./core/pdf/exportPdf');
+      const isBaby = activePreset === 'baby_62' || measurements.chest < 650;
       const { pdfBytes } = await exportPatternPdf({
         canvas,
         printOptions,
         measurements,
         fit,
         metrics: bundle.metrics,
-        title: 'Базовая трикотажная футболка',
+        title: isBaby
+          ? 'Детская трикотажная футболка'
+          : 'Базовая трикотажная футболка',
         sizeLabel,
         generatedDate,
       });
       triggerPdfDownload(
         pdfBytes,
-        `tshirt-${activePreset === 'my_size' ? 'my-size' : 'xxxl'}-A4-1to1.pdf`,
+        `tshirt-${
+          activePreset === 'baby_62'
+            ? 'baby-62cm'
+            : activePreset === 'my_size'
+              ? 'my-size'
+              : 'xxxl'
+        }-A4-1to1.pdf`,
       );
     } catch (err) {
       setExportError(

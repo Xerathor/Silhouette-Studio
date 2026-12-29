@@ -122,49 +122,79 @@ export function computeBodySharedParams(
     neckHalfWidthMm = Math.max(neckHalfWidthMm, measurements.shoulderWidth * 0.31);
   }
 
-  // 3. Половина ширины плеч + защита от аномалий
+  // 3. Половина ширины плеч + адаптивная защита от аномалий (сохраняет 25/35 мм для взрослых >= 200 мм и масштабируется для детей)
+  const minArmscyeStepX =
+    halfBodyWidthMm >= 200 ? 25 : Math.max(12, Math.round(halfBodyWidthMm * 0.14));
   let shoulderHalfWidthMm = measurements.shoulderWidth / 2;
-  if (shoulderHalfWidthMm > halfBodyWidthMm - 25) {
+  if (shoulderHalfWidthMm > halfBodyWidthMm - minArmscyeStepX) {
     warnings.push(
-      `Полуширина плеч (${shoulderHalfWidthMm.toFixed(1)} мм) превышает безопасный предел для ширины стана под проймой (${(halfBodyWidthMm - 25).toFixed(1)} мм) и была ограничена.`,
+      `Полуширина плеч (${shoulderHalfWidthMm.toFixed(1)} мм) превышает безопасный предел для ширины стана под проймой (${(halfBodyWidthMm - minArmscyeStepX).toFixed(1)} мм) и была ограничена.`,
     );
-    shoulderHalfWidthMm = Math.max(neckHalfWidthMm + 40, halfBodyWidthMm - 25);
-    if (halfBodyWidthMm < shoulderHalfWidthMm + 25) {
-      halfBodyWidthMm = shoulderHalfWidthMm + 25;
+    const minNeckShoulderSpan = halfBodyWidthMm >= 200 ? 40 : 22;
+    shoulderHalfWidthMm = Math.max(
+      neckHalfWidthMm + minNeckShoulderSpan,
+      halfBodyWidthMm - minArmscyeStepX,
+    );
+    if (halfBodyWidthMm < shoulderHalfWidthMm + minArmscyeStepX) {
+      halfBodyWidthMm = shoulderHalfWidthMm + minArmscyeStepX;
       if (bottomHalfBodyWidthMm < halfBodyWidthMm && silhouetteMode === 'a_line') {
         bottomHalfBodyWidthMm = halfBodyWidthMm;
       }
     }
   }
 
-  if (neckHalfWidthMm > shoulderHalfWidthMm - 35) {
+  const minShoulderProjX = shoulderHalfWidthMm >= 160 ? 35 : 22;
+  if (neckHalfWidthMm > shoulderHalfWidthMm - minShoulderProjX) {
     warnings.push(
       'Ширина горловины слишком велика относительно ширины плеч и была скорректирована.',
     );
-    neckHalfWidthMm = Math.max(40, shoulderHalfWidthMm - 35);
+    const minNeckFloor = shoulderHalfWidthMm >= 160 ? 40 : 24;
+    neckHalfWidthMm = Math.max(minNeckFloor, shoulderHalfWidthMm - minShoulderProjX);
   }
 
-  // 4. Глубина проймы от уровня ВТП вниз
+  // 4. Глубина проймы от уровня ВТП вниз (адаптивно для детских и взрослых размеров)
+  const isChildScale = halfBodyWidthMm < 200;
   let armscyeDepthMm: number;
   if (measurements.armscyeDepth !== undefined && measurements.armscyeDepth > 0) {
-    armscyeDepthMm = clamp(
-      measurements.armscyeDepth,
-      160,
-      Math.max(200, measurements.garmentLength - 100),
-    );
+    armscyeDepthMm = isChildScale
+      ? clamp(
+          measurements.armscyeDepth,
+          80,
+          Math.max(120, measurements.garmentLength - 60),
+        )
+      : clamp(
+          measurements.armscyeDepth,
+          160,
+          Math.max(200, measurements.garmentLength - 100),
+        );
   } else {
-    armscyeDepthMm = clamp((measurements.bicep + fit.bicepEase) / 2 + 25, 220, 290);
+    armscyeDepthMm = isChildScale
+      ? clamp((measurements.bicep + fit.bicepEase) / 2 + 18, 85, 200)
+      : clamp((measurements.bicep + fit.bicepEase) / 2 + 25, 220, 290);
   }
 
-  const shoulderSlopeMm = clamp(measurements.shoulderSlope, 10, armscyeDepthMm - 80);
+  const minSlopeFloor = isChildScale ? 5 : 10;
+  const maxSlopeMargin = isChildScale ? 45 : 80;
+  const shoulderSlopeMm = clamp(
+    measurements.shoulderSlope,
+    minSlopeFloor,
+    Math.max(25, armscyeDepthMm - maxSlopeMargin),
+  );
 
   // Физическая защита совместимости проймы и обхвата бицепса
-  const bicepFullWidthMm = Math.max(240, measurements.bicep + fit.bicepEase);
-  const deltaX = Math.max(15, halfBodyWidthMm - shoulderHalfWidthMm);
+  const minBicepFloor = isChildScale ? 130 : 240;
+  const bicepFullWidthMm = Math.max(minBicepFloor, measurements.bicep + fit.bicepEase);
+  const deltaX = Math.max(isChildScale ? 10 : 15, halfBodyWidthMm - shoulderHalfWidthMm);
   const easeFactor = 1 + clamp(fit.sleeveCapEasePercent, 0, 4) / 100;
-  const minHalfArmscyeChord = Math.hypot(bicepFullWidthMm / 2, 60) / (1.05 * easeFactor);
+  const minCapEst = bicepFullWidthMm >= 240 ? 60 : bicepFullWidthMm * 0.22;
+  const minSpanY = bicepFullWidthMm >= 240 ? 100 : 55;
+  const minHalfArmscyeChord =
+    Math.hypot(bicepFullWidthMm / 2, minCapEst) / (1.05 * easeFactor);
   const minDeltaY = Math.sqrt(
-    Math.max(100 * 100, minHalfArmscyeChord * minHalfArmscyeChord - deltaX * deltaX),
+    Math.max(
+      minSpanY * minSpanY,
+      minHalfArmscyeChord * minHalfArmscyeChord - deltaX * deltaX,
+    ),
   );
   const minPhysicalArmscyeDepth = shoulderSlopeMm + minDeltaY;
 
@@ -175,7 +205,11 @@ export function computeBodySharedParams(
     armscyeDepthMm = minPhysicalArmscyeDepth;
   }
 
-  const garmentLengthMm = Math.max(measurements.garmentLength, armscyeDepthMm + 120);
+  const minUnderArmTorso = isChildScale ? 70 : 120;
+  const garmentLengthMm = Math.max(
+    measurements.garmentLength,
+    armscyeDepthMm + minUnderArmTorso,
+  );
   const frontHemDropMm = Math.max(0, fit.frontHemDrop);
 
   const hps: Point = { x: neckHalfWidthMm, y: 0 };

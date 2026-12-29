@@ -12,7 +12,7 @@ export interface BoundingBox {
   height: number;
 }
 
-export type EdgeType = 'seam' | 'hem' | 'fold';
+export type EdgeType = 'seam' | 'hem' | 'fold' | 'placket' | 'binding';
 
 export interface LineSegment {
   kind: 'line';
@@ -76,6 +76,7 @@ export type PatternPieceId =
   | 'front'
   | 'sleeve'
   | 'neckband'
+  | 'neckband-back'
   | 'cuff'
   | 'pocket'
   | string;
@@ -86,12 +87,29 @@ export type NecklineShape = 'crew' | 'v_neck' | 'boat';
 
 export type SleeveStyle = 'short' | 'three_quarter' | 'long_cuff';
 
+export type ShoulderConstruction = 'fold' | 'left_shoulder_snaps' | 'envelope';
+
+export type EnvelopeNeckFinish = 'binding' | 'neckband';
+
+export interface SnapMarker {
+  id: string;
+  center: Point;
+  diameterMm: number;
+  distanceFromNeckMm: number;
+  distanceFromShoulderLineMm: number;
+  label?: string;
+}
+
 export interface InternalMarking {
   id: string;
   contour: Contour;
   label?: string;
   labelPos?: Point;
   dashed?: boolean;
+  /** Малый шрифт для локальных пометок узлов (мм, по умолчанию ~7.0, для детских плеч ~5.0) */
+  fontSizeMm?: number;
+  /** Поворачивать подпись вдоль первого сегмента контура разметки (например, вдоль оси СЕРЕДИНА ДЕТАЛИ) */
+  alignWithContour?: boolean;
 }
 
 export type HighlightZone =
@@ -122,6 +140,7 @@ export interface PatternPiece {
   grainline: Grainline;
   foldLine?: FoldLine;
   internalPaths?: InternalMarking[];
+  snapMarkers?: SnapMarker[];
   label: PieceLabel;
   boundingBox: BoundingBox;
   cutBoundingBox: BoundingBox;
@@ -141,6 +160,7 @@ export interface TshirtMeasurements {
   backHalfWidth?: number; // Опциональная мерка ЦОТШЛ: Шс (1/2 ширины спины, мм)
   chestHalfWidth?: number;// Опциональная мерка ЦОТШЛ: ШгII (1/2 ширины груди, мм)
   wrist?: number;         // Опциональная мерка: Оз (обхват запястья для длинного рукава с манжетой, мм)
+  headCircumference?: number; // Опциональный контрольный обхват головы (Огол, мм — для проверки горловины у детей)
 }
 
 export type MeasurementInputMode = 'standard_mm' | 'tsotshl_cm';
@@ -152,6 +172,7 @@ export type FabricPresetId =
   | 'kulirka_cotton'
   | 'footer_2thread'
   | 'interlock'
+  | 'baby_cotton'
   | 'custom';
 
 export interface SegmentHandleOverride {
@@ -186,6 +207,10 @@ export interface TshirtFitOptions {
   chestPocket?: boolean;           // Накладной нагрудный карман + разметка на полочке
   sideSlitHeightMm?: number;       // Высота боковых разрезов внизу (0 = без разрезов)
   bustDartDepthMm?: number;        // Раствор нагрудной вытачки из бокового шва под неэластичные ткани (мм)
+  shoulderConstruction?: ShoulderConstruction; // Конструкция плеча: со сгибом ('fold'), кнопки ('left_shoulder_snaps') или американская пройма ('envelope')
+  envelopeOverlapMm?: number;                  // Нахлёст по пройме в каждую сторону для американской проймы (мм, по умолч. 18, зона перекрытия 36 мм)
+  envelopeNeckFinish?: EnvelopeNeckFinish;     // Обработка горловины американской проймы: 'binding' (окантовка, припуск 0 мм) или 'neckband' (бейка, припуск шва)
+  envelopeBindingWidthMm?: number;             // Ширина полосы окантовки в крое (мм, по умолч. 32, диапазон 26..40)
 }
 
 export interface PrintOptions {
@@ -221,6 +246,9 @@ export interface PatternMetrics {
   neckFrontMm: number;
   totalNeckMm: number;
   neckbandLengthMm: number;
+  neckbandBackLengthMm?: number;
+  /** Свободное раскрытие горловины в режиме «Американская пройма» (L_front_full + L_back_full, мм) */
+  envelopeOpenNeckMm?: number;
   warnings: string[];
 }
 
